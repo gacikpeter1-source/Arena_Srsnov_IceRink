@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
+import { FirebaseError } from 'firebase/app'
 import { useAuth } from '@/contexts/AuthContext'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -31,7 +32,15 @@ export default function CustomerSignupPage() {
       setSignupDone(true)
     } catch (err) {
       console.error('Customer sign up failed:', err)
-      setError(t('customer.signupError'))
+      // auth/email-already-in-use covers both a fully verified account AND
+      // one still sitting in pendingCustomerSignups (Firebase Auth itself
+      // refuses a second account for the same email either way) — give
+      // that specific case its own message instead of the generic one.
+      setError(
+        err instanceof FirebaseError && err.code === 'auth/email-already-in-use'
+          ? t('customer.emailAlreadyInUse')
+          : t('customer.signupError')
+      )
     } finally {
       setSubmitting(false)
     }

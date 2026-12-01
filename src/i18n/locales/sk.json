@@ -902,6 +902,7 @@
     "signUp": "Zaregistrovať sa",
     "signingUp": "Vytvára sa účet...",
     "signupError": "Účet sa nepodarilo vytvoriť. E-mail sa možno už používa.",
+    "emailAlreadyInUse": "Tento e-mail je už zaregistrovaný. Prihláste sa, alebo použite iný e-mail.",
     "invalidCredentials": "Nesprávny e-mail alebo heslo.",
     "createAccount": "Vytvoriť zákaznícky účet",
     "haveAccount": "Už máte účet? Prihláste sa",

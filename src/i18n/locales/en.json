@@ -902,6 +902,7 @@
     "signUp": "Sign up",
     "signingUp": "Creating account...",
     "signupError": "Could not create account. The email may already be in use.",
+    "emailAlreadyInUse": "This email is already registered. Sign in instead, or use a different email.",
     "invalidCredentials": "Invalid email or password.",
     "createAccount": "Create a customer account",
     "haveAccount": "Already have an account? Sign in",
