@@ -49,7 +49,33 @@ export interface Club {
     treningy?: ClubEntitlement
     turnaje?: ClubEntitlement
   }
+  // Loyalty program, Fáza 2 — one key per domain (`arena` only for now;
+  // `cafe` is a planned future key once the café's own MK-soft
+  // integration lands, see CLAUDE.md's loyalty-program notes). Written
+  // by an owner/superadmin via AdminClubSettingsPanel-style UI; read
+  // publicly since the booking/checkout flow needs it with no login.
+  loyalty?: {
+    arena?: LoyaltyDomainConfig
+  }
   createdAt: Date
+}
+
+// A time-of-week window where points earn at a multiple of the normal
+// rate (e.g. "happy hour"). `daysOfWeek` uses JS `Date.getDay()` indices
+// (0 = Sunday); `startTime`/`endTime` are club-local "HH:mm" — resolved
+// against the booking/checkout's own wall-clock time, same as every
+// other time-of-day field in this app (no UTC conversion needed since
+// it's compared to a local clock, not stored as an instant).
+export interface HappyHourRule {
+  daysOfWeek: number[]
+  startTime: string
+  endTime: string
+  multiplier: number
+}
+
+export interface LoyaltyDomainConfig {
+  discountMode: 'wholePurchase' | 'perTicket'
+  happyHours?: HappyHourRule[]
 }
 
 // One module's on/off state. `enabled: false` (or the key missing
@@ -433,6 +459,17 @@ export interface KioskVariant {
   id: string
   name: string
   price: number
+  // Loyalty program, Fáza 2 — both optional, unset reads as 0/"no
+  // redemption rule" so an existing variant stays inert until an owner
+  // explicitly sets these. `loyaltyPointsEarned` is awarded once per
+  // purchase of this variant (not per euro spent — matches the explicit
+  // "kávu = +1 bod" flat-rate model this was designed around, see
+  // CLAUDE.md), scaled by the active happy-hour multiplier if any.
+  // `loyaltyPointsPer10Percent` is how many points a customer spends for
+  // each 10% off this variant's price — a 100%-off case ("free entry for
+  // N points") is just this rule's own ×10 multiple, no separate field.
+  loyaltyPointsEarned?: number
+  loyaltyPointsPer10Percent?: number
 }
 
 // Self-service ticket catalog for the entrance kiosk tablet (see CLAUDE.md
@@ -562,6 +599,62 @@ export interface Customer {
   // a real uniqueness guarantee is ever needed (e.g. a staff "find by
   // number" tool), generate it server-side instead.
   customerNumber: string
+  // Loyalty program, Fáza 2. Both unset until the customer's first
+  // transaction — not written at signup, so a Fáza 1 account (created
+  // before these fields existed) reads the same as a brand-new one.
+  // `loyaltyPoints` is a map (one key per domain — `arena` only for now,
+  // `cafe` planned later, see Club.loyalty's own doc comment) since a
+  // café balance and an Arena Sršňov balance are independent pools, never
+  // combined. `credit` stays a flat number — unlike points, credit is
+  // Arena-only by design (the café has no pre-paid wallet concept), so it
+  // never needed the same per-domain split.
+  //
+  // Neither field is ever writable directly by the owning client — see
+  // firestore.rules' `customers/{uid}` update rule, scoped to
+  // `['name', 'phone']` only. Every change goes through an Admin-SDK
+  // Cloud Function (functions/src/loyalty.ts) so a transaction is always
+  // logged (`loyaltyTransactions`) and a balance can never be forged by a
+  // crafted client write.
+  loyaltyPoints?: { arena?: number }
+  credit?: number
+  createdAt: Date
+}
+
+// Audit log entry for every loyalty balance change — written only by the
+// Admin-SDK functions in functions/src/loyalty.ts, never directly by a
+// client (see Customer.loyaltyPoints/credit's own doc comment). Also
+// what a "pripísať/uplatniť body" admin action and a "poslať body/kredit"
+// customer transfer both email a copy of to whoever's balance changed.
+export interface LoyaltyTransaction {
+  id: string
+  clubId: string
+  uid: string
+  domain: 'arena' | 'cafe'
+  type: 'earn' | 'redeem' | 'creditTopUp' | 'creditDraw' | 'transferIn' | 'transferOut'
+  // Points for 'earn'/'redeem'/'transferIn'/'transferOut' when the
+  // transfer moved points; EUR for 'creditTopUp'/'creditDraw' or a
+  // credit transfer. Always positive — `type` alone says the direction.
+  amount: number
+  // uid of the staff member who performed a staff-side action (earn,
+  // redeem, creditTopUp) — unset for a customer-initiated action
+  // (creditDraw, a transfer either direction).
+  staffUid?: string
+  // For a transfer, the uid on the other side of it — unset otherwise.
+  counterpartyUid?: string
+  createdAt: Date
+}
+
+// A real ticket/entry drawn from a customer's pre-paid `credit` balance
+// (see Customer.credit's own doc comment) — the thing that actually
+// expires and either gets used or refunds the credit it was drawn from.
+// Written only by drawCreditVoucher (functions/src/loyalty.ts).
+export interface CreditVoucher {
+  id: string
+  clubId: string
+  uid: string
+  amount: number
+  status: 'active' | 'used' | 'expired'
+  expiresAt: Date
   createdAt: Date
 }
 

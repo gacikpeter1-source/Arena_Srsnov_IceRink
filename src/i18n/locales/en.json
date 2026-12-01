@@ -38,7 +38,8 @@
     "website": "Website",
     "contactUs": "Contact us",
     "myAccount": "My account",
-    "customerLogin": "Sign in / Sign up"
+    "customerLogin": "Sign in / Sign up",
+    "manageLoyalty": "Loyalty program"
   },
   "hub": {
     "tagline": "Book your ice time, book training or ice skating session and more — all in one place.",
@@ -913,5 +914,24 @@
     "verifyEmailPending": "Your e-mail isn't confirmed yet. Check your inbox and click the link, then sign in again.",
     "verifyEmailResent": "The confirmation link was sent again.",
     "resendVerification": "Resend confirmation e-mail"
+  },
+  "loyalty": {
+    "title": "Loyalty program",
+    "notAuthorizedTitle": "No access",
+    "notAuthorizedNotice": "This page is for staff only.",
+    "scanTitle": "Scan the customer's QR code",
+    "cameraError": "Could not start the camera.",
+    "manualNumber": "Or enter the personal number manually",
+    "selectedCustomer": "Customer: {{number}}",
+    "actionTitle": "Action",
+    "amount": "Count / amount",
+    "addPoints": "Add points",
+    "redeemPoints": "Redeem points",
+    "addCredit": "Add credit",
+    "fillAllFields": "Please enter the customer number and amount.",
+    "pointsAdded": "Added {{amount}} points. Current balance: {{balance}} points.",
+    "pointsRedeemed": "Redeemed {{amount}} points. Current balance: {{balance}} points.",
+    "creditAdded": "Added {{amount}} € credit. Current balance: {{balance}} €.",
+    "actionError": "Could not complete this action."
   }
 }

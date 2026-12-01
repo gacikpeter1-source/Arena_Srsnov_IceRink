@@ -49,6 +49,7 @@ const QrScanPage = lazy(() => import('./pages/admin/QrScanPage'))
 const RinkSchedulePage = lazy(() => import('./pages/admin/RinkSchedulePage'))
 const FreeIceSlotsPage = lazy(() => import('./pages/admin/FreeIceSlotsPage'))
 const CognitiveTrainingPage = lazy(() => import('./pages/admin/CognitiveTrainingPage'))
+const AdminLoyaltyPage = lazy(() => import('./pages/admin/AdminLoyaltyPage'))
 
 function Footer() {
   const { t } = useTranslation()
@@ -241,6 +242,16 @@ export default function App() {
               <ProtectedRoute>
                 <Suspense fallback={<div className="content-container py-12 text-center text-text-muted">{t('common.loading')}</div>}>
                   <AdminKioskPage />
+                </Suspense>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/odmenovanie"
+            element={
+              <ProtectedRoute>
+                <Suspense fallback={<div className="content-container py-12 text-center text-text-muted">{t('common.loading')}</div>}>
+                  <AdminLoyaltyPage />
                 </Suspense>
               </ProtectedRoute>
             }

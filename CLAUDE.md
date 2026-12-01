@@ -4778,6 +4778,54 @@ back in yet to run the finalize step — the job checks
 `getAuth().getUser(uid).emailVerified` first and skips those, since
 that's a real soon-to-be customer, not an abandoned signup.
 
+**Fáza 2 (built): staff-side points/credit, scoped to the `arena` domain
+only.** `Customer.loyaltyPoints` (`{ arena?: number }`, a map so a future
+`cafe` key is purely additive) and `Customer.credit` (a flat number —
+unlike points, credit is Arena-only by design, the café has no pre-paid
+wallet concept) are **never writable by the owning client directly** —
+`firestore.rules`' `customers/{uid}` update rule is still scoped to
+`['name', 'phone']` only, exactly as Fáza 1 left it ahead of this. Every
+balance change goes through one of three new Admin-SDK callables
+(`functions/src/loyalty.ts`): `addLoyaltyPoints`, `redeemLoyaltyPoints`,
+`topUpCredit` — each re-derives the staff-role check server-side (not
+just hidden in the UI, same reasoning every other Admin-SDK callable in
+this app already follows), finds the target customer by querying
+`customers` on `clubId`+`customerNumber` (Admin SDK bypasses rules
+entirely, so this is the one place in the app that CAN look another
+customer up by their number — a client never can, see Fáza 1's own
+`customerNumber` doc comment), mutates the balance inside a
+`runTransaction`, writes a `loyaltyTransactions` audit row, and queues a
+confirmation e-mail with the new balance. `loyaltyTransactions` and
+`creditVouchers` (the latter typed now, `src/types/index.ts`, but not
+yet written by anything — see below) are both `allow write: if false` in
+`firestore.rules`: a client can read its own rows, Admin SDK is the only
+writer, period.
+
+**"Odmeňovací systém"** (`AdminLoyaltyPage.tsx`, `/admin/odmenovanie`,
+linked from `HeaderMenu.tsx`, gated to `isStaffMember()` — assistant/
+owner/superadmin, same as the rest of the ice-rink-admin surface, not
+`isTrainer()`) is the staff tool: scan a customer's personal QR (reusing
+the exact `qr-scanner` + worker-path setup `QrScanPage.tsx` already
+established) or type their `customerNumber` by hand — unlike every other
+QR in this app, this one encodes a plain number, not a URL, so the raw
+scanned string is used directly, no `new URL()` parsing. Three actions
+(pripísať body / uplatniť body / nahrať kredit) each call straight
+through to `lib/loyalty.ts`'s wrappers and show the new balance or
+surface the callable's own error (e.g. "nemá dosť bodov") inline.
+
+**Deliberately deferred to later passes** (per the agreed phase
+sequencing — this pass is staff actions only): a customer drawing a real
+ticket from their own `credit` via `drawCreditVoucher` (plus the 48h
+voucher-expiry refund job that would sustain it — `CreditVoucher` is
+typed and ready, nothing writes to it yet); `transferLoyaltyBalance`
+(send points or credit to another account by e-mail/phone); automatic
+point-earning on an online Kiosk purchase (the `happy hour` multiplier
+and per-`KioskVariant` `loyaltyPointsEarned`/`loyaltyPointsPer10Percent`
+fields are typed on `Club.loyalty.arena`/`KioskVariant` already, but
+nothing reads them yet — `createKioskCheckoutSession`'s webhook doesn't
+award points). None of these needed any Fáza-2 data model rework to add
+later — the types/rules below are already shaped for them.
+
 ## First task
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 

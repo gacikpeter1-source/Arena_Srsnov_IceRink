@@ -222,6 +222,16 @@ export default function HeaderMenu({ club }: HeaderMenuProps) {
               {t('nav.manageKiosk')}
             </Link>
           )}
+          {/* assistant/owner/superadmin — same gate as AdminLoyaltyPage.tsx itself. */}
+          {(staff?.role === 'assistant' || staff?.role === 'owner' || staff?.role === 'superadmin') && (
+            <Link
+              to="/admin/odmenovanie"
+              onClick={() => setOpen(false)}
+              className="block px-4 py-2 text-sm text-text-secondary hover:text-primary hover:bg-background-dark"
+            >
+              {t('nav.manageLoyalty')}
+            </Link>
+          )}
           {club && (
             <div className="px-4 py-2">
               <ContactUsButton club={club} />

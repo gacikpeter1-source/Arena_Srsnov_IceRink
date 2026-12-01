@@ -38,7 +38,8 @@
     "website": "Webová stránka",
     "contactUs": "Kontaktujte nás",
     "myAccount": "Môj účet",
-    "customerLogin": "Prihlásiť sa / Registrácia"
+    "customerLogin": "Prihlásiť sa / Registrácia",
+    "manageLoyalty": "Odmeňovací systém"
   },
   "hub": {
     "tagline": "Rezervujte si ľad, prihláste sa na tréning alebo verejné korčuľovanie a ďalšie služby — všetko na jednom mieste.",
@@ -913,5 +914,24 @@
     "verifyEmailPending": "Váš e-mail ešte nie je potvrdený. Skontrolujte si schránku a kliknite na odkaz, potom sa znova prihláste.",
     "verifyEmailResent": "Odkaz na potvrdenie bol odoslaný znova.",
     "resendVerification": "Poslať potvrdzovací e-mail znova"
+  },
+  "loyalty": {
+    "title": "Odmeňovací systém",
+    "notAuthorizedTitle": "Nemáte prístup",
+    "notAuthorizedNotice": "Táto stránka je len pre personál.",
+    "scanTitle": "Naskenujte QR kód zákazníka",
+    "cameraError": "Nepodarilo sa spustiť kameru.",
+    "manualNumber": "Alebo zadajte osobné číslo ručne",
+    "selectedCustomer": "Zákazník: {{number}}",
+    "actionTitle": "Akcia",
+    "amount": "Počet / suma",
+    "addPoints": "Pripísať body",
+    "redeemPoints": "Uplatniť body",
+    "addCredit": "Nahrať kredit",
+    "fillAllFields": "Vyplňte prosím číslo zákazníka a sumu.",
+    "pointsAdded": "Pripísaných {{amount}} bodov. Aktuálny stav: {{balance}} bodov.",
+    "pointsRedeemed": "Uplatnených {{amount}} bodov. Aktuálny stav: {{balance}} bodov.",
+    "creditAdded": "Nahraný kredit {{amount}} €. Aktuálny stav: {{balance}} €.",
+    "actionError": "Akciu sa nepodarilo vykonať."
   }
 }

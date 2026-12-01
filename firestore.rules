@@ -170,6 +170,23 @@ service cloud.firestore {
       allow delete: if isSignedIn() && request.auth.uid == uid;
     }
 
+    // Loyalty program, Fáza 2: a balance's own audit trail. Every write
+    // goes through an Admin-SDK Cloud Function (functions/src/loyalty.ts),
+    // which bypasses these rules entirely — `allow write: if false` here
+    // isn't a mistake, it's the point: a client can never forge its own
+    // transaction history, only ever read it (own rows only).
+    match /loyaltyTransactions/{id} {
+      allow read: if isSignedIn() && request.auth.uid == resource.data.uid;
+      allow write: if false;
+    }
+
+    // Same reasoning as loyaltyTransactions above — drawCreditVoucher
+    // (functions/src/loyalty.ts) is the only writer.
+    match /creditVouchers/{id} {
+      allow read: if isSignedIn() && request.auth.uid == resource.data.uid;
+      allow write: if false;
+    }
+
     // Bookings: publicly creatable (anonymous booking, no login required)
     // and publicly readable so a customer can look themselves up by
     // confirmation code + email, or via their emailed cancel-link token.
