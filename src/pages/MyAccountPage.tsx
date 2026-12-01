@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { useClubData } from '@/hooks/useClubData'
 import { fetchKioskProducts } from '@/lib/kiosk'
-import { drawCreditVoucher } from '@/lib/loyalty'
+import { drawCreditVoucher, payForVoucherByCard, RedemptionChoice } from '@/lib/loyalty'
 import { fetchCustomer } from '@/lib/customers'
 import { KioskProduct, KioskVariant } from '@/types'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -30,16 +30,39 @@ export default function MyAccountPage() {
   const { customer: authCustomer, logout } = useAuth()
   const { club } = useClubData()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
 
   const [customer, setCustomer] = useState(authCustomer)
   const [variants, setVariants] = useState<FlatVariant[]>([])
   const [selectedKey, setSelectedKey] = useState('')
   const [quantity, setQuantity] = useState('1')
+  const [redemptionMode, setRedemptionMode] = useState<'none' | 'fixed' | 'percent'>('none')
+  const [redeemUnits, setRedeemUnits] = useState('1')
   const [drawing, setDrawing] = useState(false)
+  const [payingByCard, setPayingByCard] = useState(false)
   const [drawError, setDrawError] = useState<string | null>(null)
   const [drawSuccess, setDrawSuccess] = useState<string | null>(null)
 
   useEffect(() => setCustomer(authCustomer), [authCustomer])
+
+  // Stripe's own return from createVoucherCheckoutSession — see
+  // lib/loyalty.ts's payForVoucherByCard. The webhook (not this page)
+  // does the actual voucher creation/email, so this is just a plain
+  // acknowledgement; clearing the param keeps a page refresh from
+  // re-showing it.
+  useEffect(() => {
+    const voucherOrder = searchParams.get('voucherOrder')
+    if (voucherOrder === 'success') {
+      setDrawSuccess(t('customer.cardPaySuccess'))
+    } else if (voucherOrder === 'cancelled') {
+      setDrawError(t('customer.cardPayCancelled'))
+    }
+    if (voucherOrder) {
+      searchParams.delete('voucherOrder')
+      setSearchParams(searchParams, { replace: true })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     if (!club) return
@@ -54,10 +77,40 @@ export default function MyAccountPage() {
 
   const selectedVariant = variants.find((v) => v.key === selectedKey)?.variant
   const parsedQuantity = Number(quantity)
-  const totalPrice = useMemo(
-    () => (selectedVariant && Number.isFinite(parsedQuantity) && parsedQuantity > 0 ? selectedVariant.price * parsedQuantity : 0),
-    [selectedVariant, parsedQuantity]
-  )
+  const parsedRedeemUnits = Number(redeemUnits)
+  const pointsAvailable = customer?.loyaltyPoints?.arena ?? 0
+
+  const redemptionFixed = club?.loyalty?.arena?.redemptionFixed
+  const redemptionPercent = club?.loyalty?.arena?.redemptionPercent
+
+  // Mirrors functions/src/loyalty.ts's own computeRedemption — purely for
+  // a live preview; the server always re-validates and is the only thing
+  // that actually moves a balance.
+  const redemption = useMemo(() => {
+    const baseTotal = selectedVariant && Number.isFinite(parsedQuantity) && parsedQuantity > 0 ? selectedVariant.price * parsedQuantity : 0
+    if (!selectedVariant || redemptionMode === 'none' || !Number.isInteger(parsedRedeemUnits) || parsedRedeemUnits < 1) {
+      return { pointsNeeded: 0, freeTicketCount: 0, discountPercent: 0, totalAmount: baseTotal }
+    }
+    if (redemptionMode === 'fixed' && redemptionFixed) {
+      const freeTicketCount = Math.min(parsedRedeemUnits, parsedQuantity)
+      const pointsNeeded = freeTicketCount * redemptionFixed.pointsPerTicket
+      return {
+        pointsNeeded,
+        freeTicketCount,
+        discountPercent: 0,
+        totalAmount: selectedVariant.price * (parsedQuantity - freeTicketCount)
+      }
+    }
+    if (redemptionMode === 'percent' && redemptionPercent) {
+      const pointsNeeded = parsedRedeemUnits * redemptionPercent.pointsPerBlock
+      const discountPercent = Math.min(100, parsedRedeemUnits * redemptionPercent.percentPerBlock)
+      return { pointsNeeded, freeTicketCount: 0, discountPercent, totalAmount: baseTotal * (1 - discountPercent / 100) }
+    }
+    return { pointsNeeded: 0, freeTicketCount: 0, discountPercent: 0, totalAmount: baseTotal }
+  }, [selectedVariant, parsedQuantity, redemptionMode, parsedRedeemUnits, redemptionFixed, redemptionPercent])
+
+  const totalPrice = redemption.totalAmount
+  const redemptionAffordable = redemption.pointsNeeded <= pointsAvailable
 
   if (!customer) return null
 
@@ -65,6 +118,9 @@ export default function MyAccountPage() {
     await logout()
     navigate('/')
   }
+
+  const redemptionChoice = (): RedemptionChoice =>
+    redemptionMode === 'none' ? {} : { redemptionMode, redeemUnits: parsedRedeemUnits }
 
   const handleDraw = async () => {
     if (!club || !selectedVariant || !Number.isInteger(parsedQuantity) || parsedQuantity < 1) {
@@ -75,17 +131,37 @@ export default function MyAccountPage() {
     setDrawSuccess(null)
     setDrawing(true)
     try {
-      const { newBalance } = await drawCreditVoucher(club.id, selectedVariant.id, parsedQuantity)
+      const { newBalance } = await drawCreditVoucher(club.id, selectedVariant.id, parsedQuantity, redemptionChoice())
       setCustomer((c) => (c ? { ...c, credit: newBalance } : c))
       const fresh = await fetchCustomer(customer.uid)
       if (fresh) setCustomer(fresh)
       setDrawSuccess(t('customer.drawSuccess', { count: parsedQuantity, email: customer.email }))
       setQuantity('1')
+      setRedemptionMode('none')
     } catch (err) {
       console.error('Draw credit voucher failed:', err)
       setDrawError(err instanceof Error ? err.message : t('customer.drawError'))
     } finally {
       setDrawing(false)
+    }
+  }
+
+  const handlePayByCard = async () => {
+    if (!club || !selectedVariant || !Number.isInteger(parsedQuantity) || parsedQuantity < 1) {
+      setDrawError(t('customer.drawInvalid'))
+      return
+    }
+    setDrawError(null)
+    setDrawSuccess(null)
+    setPayingByCard(true)
+    try {
+      // Redirects the browser to Stripe — nothing more happens here;
+      // control never returns to this component on the success path.
+      await payForVoucherByCard(club.id, selectedVariant.id, parsedQuantity, redemptionChoice())
+    } catch (err) {
+      console.error('Create voucher checkout session failed:', err)
+      setDrawError(err instanceof Error ? err.message : t('customer.drawError'))
+      setPayingByCard(false)
     }
   }
 
@@ -157,15 +233,73 @@ export default function MyAccountPage() {
                   className="bg-background-dark border-border text-white"
                 />
               </div>
+
+              {(redemptionFixed || redemptionPercent) && pointsAvailable > 0 && (
+                <div className="space-y-2">
+                  <Label htmlFor="redemptionMode" className="text-white">{t('customer.redemptionMode')}</Label>
+                  <select
+                    id="redemptionMode"
+                    value={redemptionMode}
+                    onChange={(e) => setRedemptionMode(e.target.value as 'none' | 'fixed' | 'percent')}
+                    className="w-full bg-background-dark border border-border text-white rounded-md px-3 py-2"
+                  >
+                    <option value="none">{t('customer.redemptionNone')}</option>
+                    {redemptionFixed && (
+                      <option value="fixed">{t('customer.redemptionModeFixed', { points: redemptionFixed.pointsPerTicket })}</option>
+                    )}
+                    {redemptionPercent && (
+                      <option value="percent">
+                        {t('customer.redemptionModePercent', {
+                          points: redemptionPercent.pointsPerBlock,
+                          percent: redemptionPercent.percentPerBlock
+                        })}
+                      </option>
+                    )}
+                  </select>
+                  {redemptionMode !== 'none' && (
+                    <>
+                      <Label htmlFor="redeemUnits" className="text-white">
+                        {redemptionMode === 'fixed' ? t('customer.redeemUnitsFixed') : t('customer.redeemUnitsPercent')}
+                      </Label>
+                      <Input
+                        id="redeemUnits"
+                        type="number"
+                        min="1"
+                        value={redeemUnits}
+                        onChange={(e) => setRedeemUnits(e.target.value)}
+                        className="bg-background-dark border-border text-white"
+                      />
+                      <p className="text-text-secondary text-xs">
+                        {t('customer.pointsNeeded', { points: redemption.pointsNeeded, available: pointsAvailable })}
+                      </p>
+                      {!redemptionAffordable && <p className="text-status-danger text-xs">{t('customer.notEnoughPoints')}</p>}
+                    </>
+                  )}
+                </div>
+              )}
+
               <p className="text-text-secondary text-sm">{t('customer.totalPrice', { amount: totalPrice.toFixed(2) })}</p>
-              <Button
-                type="button"
-                disabled={drawing || !selectedVariant}
-                onClick={handleDraw}
-                className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
-              >
-                {drawing ? t('customer.drawing') : t('customer.drawButton')}
-              </Button>
+              <div className="grid grid-cols-1 gap-2">
+                <Button
+                  type="button"
+                  disabled={drawing || payingByCard || !selectedVariant || !redemptionAffordable}
+                  onClick={handleDraw}
+                  className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+                >
+                  {drawing ? t('customer.drawing') : t('customer.drawButton')}
+                </Button>
+                {club?.paymentsEnabled && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={drawing || payingByCard || !selectedVariant || !redemptionAffordable || totalPrice <= 0}
+                    onClick={handlePayByCard}
+                    className="w-full"
+                  >
+                    {payingByCard ? t('customer.drawing') : t('customer.payByCard')}
+                  </Button>
+                )}
+              </div>
             </div>
           )}
 

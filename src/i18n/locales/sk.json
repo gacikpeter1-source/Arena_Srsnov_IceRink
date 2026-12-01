@@ -927,7 +927,18 @@
     "drawing": "Vytvára sa...",
     "drawSuccess": "Vybrali ste {{count}} vstupeniek. Poslali sme ich na {{email}} ako PDF s QR kódmi.",
     "drawError": "Výmenu sa nepodarilo vykonať. Skúste to znova.",
-    "drawInvalid": "Vyberte typ vstupenky a zadajte platný počet kusov."
+    "drawInvalid": "Vyberte typ vstupenky a zadajte platný počet kusov.",
+    "cardPaySuccess": "Platba prebehla úspešne. Vstupenky s QR kódmi vám prídu e-mailom.",
+    "cardPayCancelled": "Platba bola zrušená.",
+    "payByCard": "Zaplatiť kartou",
+    "redemptionMode": "Uplatniť body",
+    "redemptionNone": "Neuplatniť body",
+    "redemptionModeFixed": "{{points}} bodov = 1 vstupenka zadarmo",
+    "redemptionModePercent": "{{points}} bodov = {{percent}} % zľava",
+    "redeemUnitsFixed": "Počet vstupeniek zadarmo",
+    "redeemUnitsPercent": "Počet balíkov zľavy",
+    "pointsNeeded": "Potrebné body: {{points}} (máte {{available}})",
+    "notEnoughPoints": "Nemáte dosť bodov na toto uplatnenie."
   },
   "loyalty": {
     "title": "Odmeňovací systém",
@@ -946,6 +957,15 @@
     "pointsAdded": "Pripísaných {{amount}} bodov. Aktuálny stav: {{balance}} bodov.",
     "pointsRedeemed": "Uplatnených {{amount}} bodov. Aktuálny stav: {{balance}} bodov.",
     "creditAdded": "Nahraný kredit {{amount}} €. Aktuálny stav: {{balance}} €.",
-    "actionError": "Akciu sa nepodarilo vykonať."
+    "actionError": "Akciu sa nepodarilo vykonať.",
+    "redemptionConfigTitle": "Uplatňovanie bodov",
+    "redemptionConfigHint": "Oba spôsoby môžu byť nastavené naraz — zákazník si pri nákupe vstupeniek vyberie, ktorý chce použiť. Nevyplnené pole = daný spôsob je vypnutý.",
+    "redemptionConfigSaved": "Nastavenia boli uložené.",
+    "redemptionFixedTitle": "Spôsob 1: body za vstupenku zadarmo",
+    "pointsPerTicket": "Počet bodov za 1 vstupenku zadarmo",
+    "redemptionPercentTitle": "Spôsob 2: body za percentuálnu zľavu",
+    "pointsPerBlock": "Počet bodov za jeden \"balík\" zľavy",
+    "percentPerBlock": "Zľava za jeden balík (%)",
+    "notConfigured": "nenastavené"
   }
 }

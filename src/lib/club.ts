@@ -1,4 +1,4 @@
-import { doc, updateDoc } from 'firebase/firestore'
+import { deleteField, doc, updateDoc } from 'firebase/firestore'
 import { db } from './firebase'
 
 export interface ClubInfoUpdate {
@@ -44,4 +44,30 @@ export async function setPaymentsEnabled(clubId: string, enabled: boolean): Prom
  */
 export async function updateFreeIceSmsPhone(clubId: string, phone: string): Promise<void> {
   await updateDoc(doc(db, 'clubs', clubId), { freeIceSmsPhone: phone })
+}
+
+export interface ArenaRedemptionConfigUpdate {
+  pointsPerTicket: number | null
+  pointsPerBlock: number | null
+  percentPerBlock: number | null
+}
+
+/**
+ * Owner/superadmin-only (same `isOwnerOrAbove` rule on `clubs/{clubId}` —
+ * no rules change needed, `loyalty` is just one more field it already
+ * covers). Set from AdminLoyaltyPage.tsx's redemption-settings section —
+ * see LoyaltyDomainConfig's own doc comment for what the two modes mean.
+ * A `null` value clears that mode entirely (e.g. the owner un-configures
+ * the fixed exchange but keeps the percentage block), written via
+ * `deleteField()` rather than `undefined`, which Firestore rejects.
+ */
+export async function updateArenaRedemptionConfig(clubId: string, update: ArenaRedemptionConfigUpdate): Promise<void> {
+  await updateDoc(doc(db, 'clubs', clubId), {
+    'loyalty.arena.redemptionFixed':
+      update.pointsPerTicket != null ? { pointsPerTicket: update.pointsPerTicket } : deleteField(),
+    'loyalty.arena.redemptionPercent':
+      update.pointsPerBlock != null && update.percentPerBlock != null
+        ? { pointsPerBlock: update.pointsPerBlock, percentPerBlock: update.percentPerBlock }
+        : deleteField()
+  })
 }

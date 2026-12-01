@@ -42,22 +42,64 @@ export async function topUpCredit(clubId: string, customerNumber: string, amount
   return result.data.newBalance
 }
 
+// Fáza 3B — how a draw/purchase redeems points, see LoyaltyDomainConfig's
+// own doc comment in src/types/index.ts for what the two modes mean.
+export interface RedemptionChoice {
+  redemptionMode?: 'fixed' | 'percent'
+  redeemUnits?: number
+}
+
 interface DrawCreditVoucherResult {
   newBalance: number
   voucherIds: string[]
 }
 
 const drawCreditVoucherCallable = httpsCallable<
-  { clubId: string; kioskVariantId: string; quantity: number; appOrigin: string },
+  { clubId: string; kioskVariantId: string; quantity: number; appOrigin: string; redemptionMode?: 'fixed' | 'percent'; redeemUnits?: number },
   DrawCreditVoucherResult
 >(functions, 'drawCreditVoucher')
 
 // Customer self-service — the signed-in caller's own credit is what
 // changes, so there's no customerNumber to pass (unlike the staff
 // actions above). See functions/src/loyalty.ts's own doc comment.
-export async function drawCreditVoucher(clubId: string, kioskVariantId: string, quantity: number): Promise<DrawCreditVoucherResult> {
-  const result = await drawCreditVoucherCallable({ clubId, kioskVariantId, quantity, appOrigin: window.location.origin })
+export async function drawCreditVoucher(
+  clubId: string,
+  kioskVariantId: string,
+  quantity: number,
+  redemption?: RedemptionChoice
+): Promise<DrawCreditVoucherResult> {
+  const result = await drawCreditVoucherCallable({
+    clubId,
+    kioskVariantId,
+    quantity,
+    appOrigin: window.location.origin,
+    ...redemption
+  })
   return result.data
+}
+
+const createVoucherCheckoutSessionCallable = httpsCallable<
+  { clubId: string; kioskVariantId: string; quantity: number; appOrigin: string; redemptionMode?: 'fixed' | 'percent'; redeemUnits?: number },
+  { url: string }
+>(functions, 'createVoucherCheckoutSession')
+
+// The card-payment sibling of drawCreditVoucher — redirects the browser
+// to Stripe Checkout itself (same pattern every other checkout-session
+// wrapper in this app follows, e.g. lib/kiosk.ts's own checkout call).
+export async function payForVoucherByCard(
+  clubId: string,
+  kioskVariantId: string,
+  quantity: number,
+  redemption?: RedemptionChoice
+): Promise<void> {
+  const result = await createVoucherCheckoutSessionCallable({
+    clubId,
+    kioskVariantId,
+    quantity,
+    appOrigin: window.location.origin,
+    ...redemption
+  })
+  window.location.href = result.data.url
 }
 
 // The entrance scanner's (QrScanPage.tsx) manual staff fallback — a plain

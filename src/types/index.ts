@@ -73,9 +73,29 @@ export interface HappyHourRule {
   multiplier: number
 }
 
+// Fáza 3B — how `loyaltyPoints.arena` can be redeemed at the point of
+// buying entrance tickets (either a credit-backed draw or a card
+// checkout — see CLAUDE.md's "Fáza 3B" note). Both modes can be
+// configured and active at once; which one (if either) applies to a
+// given purchase is always the CUSTOMER's choice, never the owner
+// picking a single club-wide mode — so unlike `happyHours` below, there
+// is no third "which mode is active" switch here. Replaces an earlier,
+// never-wired `discountMode: 'wholePurchase' | 'perTicket'` field from
+// this type's first draft, superseded once the actual redemption design
+// was agreed (nothing ever read or wrote that field).
 export interface LoyaltyDomainConfig {
-  discountMode: 'wholePurchase' | 'perTicket'
   happyHours?: HappyHourRule[]
+  // "N points = 1 free ticket" — a customer redeeming `pointsPerTicket`
+  // points makes exactly one ticket in a multi-ticket purchase free; they
+  // choose how many of the tickets they're buying to cover this way (up
+  // to how many points they have and how many tickets they're buying).
+  redemptionFixed?: { pointsPerTicket: number }
+  // A fixed block, e.g. "5 points = 10% off" — a customer redeeming
+  // `blocksRedeemed` whole blocks gets `blocksRedeemed * percentPerBlock`
+  // % off the purchase's whole total (capped at 100%). Deliberately only
+  // whole-block multiples, never an arbitrary points-to-percent ratio the
+  // customer picks freely.
+  redemptionPercent?: { pointsPerBlock: number; percentPerBlock: number }
 }
 
 // One module's on/off state. `enabled: false` (or the key missing
@@ -644,13 +664,18 @@ export interface LoyaltyTransaction {
   createdAt: Date
 }
 
-// A real ticket/entry drawn from a customer's pre-paid `credit` balance
-// (see Customer.credit's own doc comment) — the thing that actually
-// expires and either gets used or refunds the credit it was drawn from.
-// Created only by drawCreditVoucher (functions/src/loyalty.ts) — one
-// doc per ticket (a draw of several tickets creates several vouchers,
-// each with its own QR), same "every ticket its own code, no group QR"
-// rule the training/kiosk entrance scanners already enforce. `token` is
+// A real, scannable entrance ticket — either drawn from a customer's
+// pre-paid `credit` balance (see Customer.credit's own doc comment, Fáza
+// 3C) or bought by card (Fáza 3B, via createVoucherCheckoutSession/the
+// Stripe webhook) — either way the thing that actually expires and
+// either gets used or refunds whatever it cost (credit only; a card
+// charge is never auto-refunded on expiry, same as this app never
+// refunds any other unused paid ticket). Created only by
+// drawCreditVoucher or the Stripe webhook (both functions/src/loyalty.ts/
+// payments.ts) — one doc per ticket (a purchase of several tickets
+// creates several vouchers, each with its own QR), same "every ticket
+// its own code, no group QR" rule the training/kiosk entrance scanners
+// already enforce. `token` is
 // the QR's real secret (same shape/strength as every other emailed
 // cancel-link token in this app — see generateToken) — the doc id alone
 // is not enough to act on it. `kioskVariantId`/`productName`/
@@ -664,12 +689,28 @@ export interface CreditVoucher {
   id: string
   clubId: string
   uid: string
+  // The ticket's real catalog price, always — even one made free via
+  // `paidWithPoints` still records what it was actually worth, same
+  // "amount is the value, not what changed hands" convention a loyalty
+  // transaction's own `amount` already follows.
   amount: number
   kioskVariantId: string
   productName: string
   variantName: string
   token: string
   status: 'active' | 'used' | 'expired'
+  // How this specific ticket was actually paid for — Fáza 3C only ever
+  // produced 'credit' vouchers (missing reads as 'credit' for one drawn
+  // before this field existed); Fáza 3B added 'card' (via
+  // createVoucherCheckoutSession/the Stripe webhook) and the points-only
+  // `paidWithPoints` case below, which can layer on top of EITHER.
+  paymentMethod?: 'credit' | 'card'
+  // True when this one ticket's `amount` was covered by a "fixed"
+  // points redemption (see LoyaltyDomainConfig.redemptionFixed) instead
+  // of credit/card — the credit/card charge for a draw with some free
+  // tickets only ever covers the non-free ones. A "percent" redemption
+  // instead discounts the whole purchase's total and never sets this.
+  paidWithPoints?: boolean
   // Set once, by whichever path (staff QrScanPage.tsx, or the ESP32 gate
   // via gateScanCheckIn) scans it first — see firestore.rules' own
   // narrow staff-write rule for this pair, mirroring KioskOrder's
@@ -678,6 +719,46 @@ export interface CreditVoucher {
   checkedInBy?: string
   expiresAt: Date
   createdAt: Date
+}
+
+// A pending/paid card purchase of entrance vouchers — createVoucherCheckoutSession's
+// own doc (functions/src/loyalty.ts), the card-payment sibling of
+// drawCreditVoucher's direct credit path. Exists only because a Stripe
+// Checkout Session can't itself hold this much structured state (and a
+// webhook, the only thing allowed to ever mark it 'paid', needs a real
+// doc to re-read rather than trusting its own event payload) — compare
+// KioskOrder, which plays the exact same role for the kiosk's own
+// anonymous card purchases. Never read by the customer directly; purely
+// an internal handoff between the checkout-session creator and the
+// webhook that finishes the purchase.
+export interface VoucherOrder {
+  id: string
+  clubId: string
+  uid: string
+  kioskVariantId: string
+  productName: string
+  variantName: string
+  quantity: number
+  // The catalog price of ONE ticket — each resulting CreditVoucher's own
+  // `amount` (its real value) is always this, regardless of how the
+  // purchase as a whole was discounted.
+  unitPrice: number
+  // How many of `quantity` tickets a 'fixed' redemption makes free, or
+  // the discount 'percent' redemption knocks off `totalAmount` — mutually
+  // exclusive, see LoyaltyDomainConfig's own doc comment. Both unset
+  // means no redemption was applied to this purchase.
+  redemptionMode?: 'fixed' | 'percent'
+  pointsRedeemed?: number
+  freeTicketCount?: number
+  discountPercent?: number
+  // What's actually charged via Stripe — `quantity * price`, reduced by
+  // whichever redemption (if any) applied.
+  totalAmount: number
+  status: 'pending' | 'paid'
+  checkoutSessionId?: string
+  paymentIntentId?: string
+  createdAt: Date
+  paidAt?: Date
 }
 
 // A customer signup whose e-mail hasn't been verified yet — holds

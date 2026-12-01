@@ -17,6 +17,7 @@ import * as logger from "firebase-functions/logger";
 import Stripe from "stripe";
 import * as QRCode from "qrcode";
 import * as PDFDocument from "pdfkit";
+import { fulfillVoucherOrder, emailVouchers } from "./loyalty";
 
 // pdfkit's built-in standard-14 fonts (Helvetica etc.) only support
 // WinAnsi-range characters — Slovak diacritics like ň/š/č/ž/ľ/ť render as
@@ -844,6 +845,97 @@ export const stripeWebhook = onRequest({ secrets: [stripeSecretKey, stripeWebhoo
   // print-or-email AFTER returning to the kiosk's own success screen (see
   // sendKioskOrderEmail above), since an anonymous walk-up purchase never
   // collects an email address before payment at all.
+  // Card-paid entrance vouchers (Fáza 3B, lib/loyalty.ts's
+  // createVoucherCheckoutSession) — the card-payment sibling of
+  // drawCreditVoucher's direct credit path. fulfillVoucherOrder
+  // (functions/src/loyalty.ts) does the actual work (voucher creation +
+  // points deduction); this branch only owns the idempotency check and
+  // the resulting email, same division of responsibility the kiosk
+  // branch below keeps between this webhook and sendKioskOrderEmail.
+  if (metadata.kind === "voucherPurchase") {
+    const orderId = metadata.orderId;
+    if (!clubId || !orderId) {
+      logger.warn("Stripe webhook: voucher checkout session missing expected metadata", { sessionId: session.id });
+      res.status(200).send("missing metadata");
+      return;
+    }
+    const db = getFirestore();
+    const orderRef = db.doc(`voucherOrders/${orderId}`);
+    const paymentIntentId = typeof session.payment_intent === "string" ? session.payment_intent : (session.payment_intent?.id ?? null);
+
+    interface PendingVoucherOrder {
+      status?: string;
+      clubId: string;
+      uid: string;
+      kioskVariantId: string;
+      productName: string;
+      variantName: string;
+      quantity: number;
+      unitPrice: number;
+      freeTicketCount?: number;
+      pointsRedeemed?: number;
+      discountPercent?: number;
+      totalAmount: number;
+    }
+
+    // The transaction's own return value, not an outer mutated `let` —
+    // returning straight out of runTransaction is what actually lets
+    // TypeScript narrow this correctly below (an outer `let` assigned
+    // only inside the closure above kept narrowing to `never` instead).
+    const result = await db.runTransaction<{
+      order: PendingVoucherOrder;
+      fulfillment: { vouchers: { id: string; token: string }[]; expiresAt: Date };
+    } | null>(async (tx) => {
+      const snap = await tx.get(orderRef);
+      if (!snap.exists) return null;
+      const order = snap.data() as PendingVoucherOrder;
+      // Idempotency: Stripe can (and does) redeliver the same event.
+      if (order.status === "paid") return null;
+      const fulfillment = await fulfillVoucherOrder(db, tx, { id: orderId, ...order }, paymentIntentId);
+      return { order, fulfillment };
+    });
+
+    if (result) {
+      const { order: finishedOrder, fulfillment: finishedFulfillment } = result;
+      try {
+        const [customerSnap, clubNameSnap] = await Promise.all([
+          db.doc(`customers/${finishedOrder.uid}`).get(),
+          db.doc(`clubs/${clubId}`).get()
+        ]);
+        const customer = customerSnap.data() as { email?: string; name?: string } | undefined;
+        const clubName = (clubNameSnap.data() as { name?: string } | undefined)?.name ?? "";
+        if (customer?.email) {
+          const appOrigin = session.success_url ? new URL(session.success_url).origin : "";
+          const quantityWord = finishedOrder.quantity === 1 ? "vstupenku" : finishedOrder.quantity < 5 ? "vstupenky" : "vstupeniek";
+          const redemptionLine = finishedOrder.pointsRedeemed
+            ? finishedOrder.freeTicketCount
+              ? `<p>Uplatnili ste <strong>${finishedOrder.pointsRedeemed} bodov</strong> — <strong>${finishedOrder.freeTicketCount}</strong> z nich bolo zadarmo.</p>`
+              : `<p>Uplatnili ste <strong>${finishedOrder.pointsRedeemed} bodov</strong> za zľavu <strong>${finishedOrder.discountPercent}%</strong>.</p>`
+            : "";
+          await emailVouchers(db, {
+            appOrigin,
+            clubName,
+            customerEmail: customer.email,
+            customerName: customer.name ?? "",
+            expiresAt: finishedFulfillment.expiresAt,
+            productName: finishedOrder.productName,
+            variantName: finishedOrder.variantName,
+            unitPrice: finishedOrder.unitPrice,
+            voucherRefsAndTokens: finishedFulfillment.vouchers,
+            paymentSummaryHtml: `
+              <p>Zaplatili ste kartou <strong>${finishedOrder.totalAmount.toFixed(2).replace(".", ",")} €</strong> za <strong>${finishedOrder.quantity} ${quantityWord}</strong> (${finishedOrder.productName} — ${finishedOrder.variantName}).</p>
+              ${redemptionLine}`
+          });
+        }
+      } catch (err) {
+        logger.error("Stripe webhook: voucher order paid but emailing tickets failed", { orderId, err: String(err) });
+      }
+    }
+
+    res.status(200).send("ok");
+    return;
+  }
+
   if (metadata.kind === "kiosk") {
     const orderId = metadata.orderId;
     if (!clubId || !orderId) {

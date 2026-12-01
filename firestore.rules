@@ -202,6 +202,17 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // A pending/paid card purchase of entrance vouchers (Fáza 3B) — purely
+    // an internal handoff between createVoucherCheckoutSession and the
+    // Stripe webhook (both Admin SDK, functions/src/loyalty.ts/
+    // payments.ts). Never read by the client at all (unlike kioskOrders,
+    // which the kiosk's own return-screen reads directly) — the customer
+    // already has an email on file, so the deliverable is that email, not
+    // a page reading this doc back.
+    match /voucherOrders/{id} {
+      allow read, write: if false;
+    }
+
     // Bookings: publicly creatable (anonymous booking, no login required)
     // and publicly readable so a customer can look themselves up by
     // confirmation code + email, or via their emailed cancel-link token.

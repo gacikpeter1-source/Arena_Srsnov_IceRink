@@ -5,6 +5,7 @@ import QrScannerWorkerPath from 'qr-scanner/qr-scanner-worker.min.js?url'
 import { useAuth } from '@/contexts/AuthContext'
 import { useClubData } from '@/hooks/useClubData'
 import { addLoyaltyPoints, redeemLoyaltyPoints, topUpCredit } from '@/lib/loyalty'
+import { updateArenaRedemptionConfig } from '@/lib/club'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -37,6 +38,11 @@ export default function AdminLoyaltyPage() {
   const scannerRef = useRef<QrScanner | null>(null)
 
   const canManage = staff?.role === 'assistant' || staff?.role === 'owner' || staff?.role === 'superadmin'
+  // Club-level settings (how points get redeemed club-wide) are an
+  // owner/superadmin decision, same gate AdminClubSettingsPanel-style
+  // club fields already use elsewhere — a plain assistant can still
+  // scan/action balances above, just not change the redemption rules.
+  const canConfigureRedemption = staff?.role === 'owner' || staff?.role === 'superadmin'
 
   const [customerNumber, setCustomerNumber] = useState('')
   const [manualNumber, setManualNumber] = useState('')
@@ -45,6 +51,18 @@ export default function AdminLoyaltyPage() {
   const [submitting, setSubmitting] = useState<Action | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
+
+  const [pointsPerTicket, setPointsPerTicket] = useState('')
+  const [pointsPerBlock, setPointsPerBlock] = useState('')
+  const [percentPerBlock, setPercentPerBlock] = useState('')
+  const [savingConfig, setSavingConfig] = useState(false)
+  const [configSaved, setConfigSaved] = useState(false)
+
+  useEffect(() => {
+    setPointsPerTicket(club?.loyalty?.arena?.redemptionFixed?.pointsPerTicket?.toString() ?? '')
+    setPointsPerBlock(club?.loyalty?.arena?.redemptionPercent?.pointsPerBlock?.toString() ?? '')
+    setPercentPerBlock(club?.loyalty?.arena?.redemptionPercent?.percentPerBlock?.toString() ?? '')
+  }, [club])
 
   useEffect(() => {
     if (!canManage || !videoRef.current) return
@@ -108,10 +126,87 @@ export default function AdminLoyaltyPage() {
     }
   }
 
+  const handleSaveConfig = async () => {
+    if (!club) return
+    const parsedPointsPerTicket = pointsPerTicket.trim() === '' ? null : Number(pointsPerTicket)
+    const parsedPointsPerBlock = pointsPerBlock.trim() === '' ? null : Number(pointsPerBlock)
+    const parsedPercentPerBlock = percentPerBlock.trim() === '' ? null : Number(percentPerBlock)
+    setSavingConfig(true)
+    setConfigSaved(false)
+    try {
+      await updateArenaRedemptionConfig(club.id, {
+        pointsPerTicket: parsedPointsPerTicket != null && parsedPointsPerTicket > 0 ? parsedPointsPerTicket : null,
+        pointsPerBlock: parsedPointsPerBlock != null && parsedPointsPerBlock > 0 ? parsedPointsPerBlock : null,
+        percentPerBlock: parsedPercentPerBlock != null && parsedPercentPerBlock > 0 ? parsedPercentPerBlock : null
+      })
+      setConfigSaved(true)
+    } finally {
+      setSavingConfig(false)
+    }
+  }
+
   return (
     <div className="content-container py-12 max-w-md mx-auto space-y-6">
       <BackButton fallback="/admin" />
       <h1 className="text-white text-xl font-bold">{t('loyalty.title')}</h1>
+
+      {canConfigureRedemption && (
+        <Card className="arena-card">
+          <CardHeader>
+            <CardTitle className="text-white">{t('loyalty.redemptionConfigTitle')}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-text-secondary text-sm">{t('loyalty.redemptionConfigHint')}</p>
+            {configSaved && <p className="text-status-success text-sm">{t('loyalty.redemptionConfigSaved')}</p>}
+            <div className="space-y-2 border-t border-border pt-3">
+              <p className="text-white text-sm font-medium">{t('loyalty.redemptionFixedTitle')}</p>
+              <div>
+                <Label htmlFor="pointsPerTicket" className="text-white">{t('loyalty.pointsPerTicket')}</Label>
+                <Input
+                  id="pointsPerTicket"
+                  type="number"
+                  min="1"
+                  value={pointsPerTicket}
+                  onChange={(e) => setPointsPerTicket(e.target.value)}
+                  className="bg-background-dark border-border text-white"
+                  placeholder={t('loyalty.notConfigured')}
+                />
+              </div>
+            </div>
+            <div className="space-y-2 border-t border-border pt-3">
+              <p className="text-white text-sm font-medium">{t('loyalty.redemptionPercentTitle')}</p>
+              <div>
+                <Label htmlFor="pointsPerBlock" className="text-white">{t('loyalty.pointsPerBlock')}</Label>
+                <Input
+                  id="pointsPerBlock"
+                  type="number"
+                  min="1"
+                  value={pointsPerBlock}
+                  onChange={(e) => setPointsPerBlock(e.target.value)}
+                  className="bg-background-dark border-border text-white"
+                  placeholder={t('loyalty.notConfigured')}
+                />
+              </div>
+              <div>
+                <Label htmlFor="percentPerBlock" className="text-white">{t('loyalty.percentPerBlock')}</Label>
+                <Input
+                  id="percentPerBlock"
+                  type="number"
+                  min="1"
+                  max="100"
+                  value={percentPerBlock}
+                  onChange={(e) => setPercentPerBlock(e.target.value)}
+                  className="bg-background-dark border-border text-white"
+                  placeholder={t('loyalty.notConfigured')}
+                />
+              </div>
+            </div>
+            <Button type="button" disabled={savingConfig} onClick={handleSaveConfig} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground">
+              {savingConfig ? t('common.saving') : t('common.save')}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="arena-card">
         <CardHeader>

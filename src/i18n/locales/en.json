@@ -927,7 +927,18 @@
     "drawing": "Creating...",
     "drawSuccess": "You drew {{count}} ticket(s). We've emailed them to {{email}} as a PDF with QR codes.",
     "drawError": "Could not complete the exchange. Please try again.",
-    "drawInvalid": "Select a ticket type and enter a valid quantity."
+    "drawInvalid": "Select a ticket type and enter a valid quantity.",
+    "cardPaySuccess": "Payment successful. The tickets with their QR codes will be emailed to you.",
+    "cardPayCancelled": "Payment was cancelled.",
+    "payByCard": "Pay by card",
+    "redemptionMode": "Redeem points",
+    "redemptionNone": "Don't redeem points",
+    "redemptionModeFixed": "{{points}} points = 1 free ticket",
+    "redemptionModePercent": "{{points}} points = {{percent}}% off",
+    "redeemUnitsFixed": "Number of free tickets",
+    "redeemUnitsPercent": "Number of discount blocks",
+    "pointsNeeded": "Points needed: {{points}} (you have {{available}})",
+    "notEnoughPoints": "You don't have enough points for this redemption."
   },
   "loyalty": {
     "title": "Loyalty program",
@@ -946,6 +957,15 @@
     "pointsAdded": "Added {{amount}} points. Current balance: {{balance}} points.",
     "pointsRedeemed": "Redeemed {{amount}} points. Current balance: {{balance}} points.",
     "creditAdded": "Added {{amount}} € credit. Current balance: {{balance}} €.",
-    "actionError": "Could not complete this action."
+    "actionError": "Could not complete this action.",
+    "redemptionConfigTitle": "Point redemption",
+    "redemptionConfigHint": "Both modes can be configured at once — the customer picks which one to use when buying tickets. An empty field means that mode is off.",
+    "redemptionConfigSaved": "Settings saved.",
+    "redemptionFixedTitle": "Mode 1: points for a free ticket",
+    "pointsPerTicket": "Points for 1 free ticket",
+    "redemptionPercentTitle": "Mode 2: points for a percentage discount",
+    "pointsPerBlock": "Points per discount \"block\"",
+    "percentPerBlock": "Discount per block (%)",
+    "notConfigured": "not set"
   }
 }

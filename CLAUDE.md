@@ -4913,6 +4913,95 @@ broadened from "owning customer only" to fully public, same reasoning
 look a voucher up by its scanned id without being signed in as its own
 customer, and the `token` field (not the read rule) is the real secret.
 
+**Fáza 3B (built): point redemption at the point of buying a voucher —
+credit or card, customer's choice of mode.** `LoyaltyDomainConfig`'s
+never-wired `discountMode` field (Fáza 1's first draft) is gone,
+replaced by two real, independently-configurable redemption modes — see
+that type's own doc comment in `src/types/index.ts`:
+- `redemptionFixed: { pointsPerTicket }` — "N points = 1 free ticket".
+  The customer picks how many of the tickets in a single purchase to
+  cover this way (up to both their points and the purchase's own
+  quantity).
+- `redemptionPercent: { pointsPerBlock, percentPerBlock }` — a fixed
+  block, e.g. "5 points = 10% off"; the customer redeems whole blocks
+  (never an arbitrary points→percent ratio), discounting the whole
+  purchase total, capped at 100%.
+
+Both can be configured and active at once — **the customer always
+chooses which one (if either) to use**, never the owner picking a single
+club-wide mode; the two are mutually exclusive **per purchase** (a draw
+either goes through `'fixed'` or `'percent'`, never both at once).
+Configured by owner/superadmin from a new section on
+`AdminLoyaltyPage.tsx` (`updateArenaRedemptionConfig`, `lib/club.ts`) —
+writes `clubs/{clubId}.loyalty.arena`, needing no `firestore.rules`
+change at all since that field was already covered by the existing
+`isOwnerOrAbove` update rule on `clubs/{clubId}`. An unset mode (empty
+field, written via `deleteField()`) is simply off.
+
+`computeRedemption` (`functions/src/loyalty.ts`) is the one shared
+calculation both payment paths use — given the config, a purchase's
+quantity/unit price, the chosen mode + how many units of it, and the
+customer's current points balance, it returns the points needed, how
+many tickets are free (`'fixed'`) or the discount percent (`'percent'`),
+and the resulting total. Throws (not a silent no-discount fallback) if
+the requested mode isn't configured or the customer can't afford it —
+`MyAccountPage.tsx` mirrors the exact same formula client-side purely for
+a live preview (grayed-out "Vybrať"/"Zaplatiť kartou" buttons, a
+`pointsNeeded`/`notEnoughPoints` hint) — the server call is still what
+actually validates and moves anything.
+
+**Credit path**: `drawCreditVoucher` now also accepts
+`redemptionMode`/`redeemUnits`, applies `computeRedemption`, and — inside
+the same transaction that already deducted `credit` — also deducts
+`loyaltyPoints.arena` and logs a second `loyaltyTransactions` row
+(`type: 'redeem'`) alongside the existing `creditDraw` one.
+
+**Card path, new**: `createVoucherCheckoutSession` is the card-payment
+sibling of `drawCreditVoucher` — same catalog, same redemption, but the
+customer pays the (possibly discounted) remainder by card. Since a
+Stripe Checkout Session can't hold this much structured state itself, it
+first writes a `VoucherOrder` doc (`voucherOrders` collection — Admin SDK
+only, `allow read, write: if false` in `firestore.rules`, never read by
+the client at all, unlike `kioskOrders` — the customer already has an
+e-mail on file, so the deliverable is that e-mail, not a page reading
+this doc back) recording everything the eventual webhook will need, then
+starts Checkout for one lump line item (the post-discount total — not
+itemized per ticket, since a mixed free/paid ticket split doesn't map
+cleanly onto Stripe line items). `stripeWebhook`
+(`functions/src/payments.ts`) gained a new `metadata.kind ===
+"voucherPurchase"` branch mirroring its existing `"kiosk"` branch's own
+idempotency shape (re-check `status !== 'paid'` inside the transaction);
+the actual work is `fulfillVoucherOrder` (`functions/src/loyalty.ts`,
+exported since `payments.ts`/`loyalty.ts` are the same project and can
+freely import each other, unlike the real `src`/`functions` boundary) —
+creates the vouchers, deducts any redeemed points, and returns what the
+webhook needs to send the e-mail (`emailVouchers`, also exported, shared
+verbatim with `drawCreditVoucher`'s own tail).
+
+A card-paid voucher gets `paymentMethod: 'card'` and a **long**
+(`CARD_VOUCHER_VALIDITY_DAYS`, 365) `expiresAt` rather than the credit
+path's 48-hour one — unlike credit, a card charge is already fully
+collected, not a reservation, so there's nothing to refund on expiry and
+expiring it would just invalidate a ticket someone already paid real
+money for. `expireCreditVouchers`'s existing 48h sweep is untouched and
+simply never matches a card-paid voucher in practice.
+
+**A real race, accepted and logged rather than left to fail a paid
+purchase.** Between `createVoucherCheckoutSession` deciding how many
+points a purchase needs and the webhook actually deducting them (a gap
+of however long the customer takes on Stripe's hosted page), the same
+points could be spent elsewhere — the staff `redeemLoyaltyPoints` action,
+or a second concurrent card/credit purchase. `fulfillVoucherOrder`
+deliberately does NOT throw if the points balance has since dropped
+below what was reserved at checkout — the customer already paid Stripe
+real money for these exact tickets, so a race must never cost them the
+tickets they already bought. It deducts whatever's actually available
+(floored at 0) and logs a warning (`fulfillVoucherOrder: customer had
+fewer points than reserved at checkout`) for the operator to notice,
+rather than erroring. The credit path has no equivalent gap (it's one
+atomic transaction, start to finish), so this is scoped to the card path
+only.
+
 ## First task
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 
