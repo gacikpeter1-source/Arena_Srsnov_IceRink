@@ -7,9 +7,10 @@ import { db } from '@/lib/firebase'
 import { useAuth } from '@/contexts/AuthContext'
 import { markSessionAttendance, markBundleSessionAttendance, markSessionTicketCheckIn, markBundleTicketCheckIn } from '@/lib/training'
 import { markKioskOrderCheckIn } from '@/lib/kiosk'
+import { markCreditVoucherUsed } from '@/lib/loyalty'
 import { triggerGateOpen } from '@/lib/gate'
 import { formatDateISO } from '@/lib/utils'
-import { KioskOrder, RegistrationTicket, TrainingBundle, TrainingBundleRegistration, TrainingRegistration, TrainingSession } from '@/types'
+import { CreditVoucher, KioskOrder, RegistrationTicket, TrainingBundle, TrainingBundleRegistration, TrainingRegistration, TrainingSession } from '@/types'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import BackButton from '@/components/BackButton'
@@ -63,6 +64,20 @@ type Result =
       wasAlreadyCheckedIn: boolean
       wasAlreadyCheckedInAt: Date | undefined
     }
+  | {
+      kind: 'voucher'
+      voucher: CreditVoucher & { id: string }
+      // false for a garbled/tampered scan (token mismatch) — distinct
+      // from the voucher simply not existing, so staff see "invalid
+      // code" rather than a confusing "already used" for a code that
+      // never matched this voucher's real token at all.
+      tokenValid: boolean
+      // Snapshotted at scan time, same reasoning as the kiosk/session
+      // variants above — distinguishes real reuse from "I just marked
+      // it used in this very scan".
+      wasAlreadyCheckedIn: boolean
+      wasAlreadyCheckedInAt: Date | undefined
+    }
   | { kind: 'unsupported' }
   | { kind: 'invalid' }
 
@@ -83,7 +98,10 @@ type Result =
  * CLAUDE.md's "Fáza 5" note for that original rationale. Ice-booking QRs
  * are recognized but not actionable here — Booking has no attendance
  * concept yet. Also recognizes a kiosk order's own QR (/kiosk/vstup/...,
- * see KioskPage.tsx/sendKioskOrderEmail) as a fallback for when the
+ * see KioskPage.tsx/sendKioskOrderEmail) and a credit voucher's own QR
+ * (/kredit/vstupenka/..., see drawCreditVoucher, functions/src/
+ * loyalty.ts — one voucher is always exactly one ticket, same "every
+ * ticket its own code" rule) as fallbacks for when the
  * entrance's ESP32 turnstile hardware (the primary path, gateScanCheckIn
  * in functions/src/gate.ts) is down — one order is always checked in as a
  * single unit, same as that path.
@@ -135,9 +153,25 @@ export default function QrScanPage() {
     const sessionMatch = path.match(/^\/treningy\/zrusit\/([^/]+)\/([^/]+)$/)
     const bundleMatch = path.match(/^\/treningy\/kurz\/zrusit\/([^/]+)\/([^/]+)$/)
     const kioskMatch = path.match(/^\/kiosk\/vstup\/([^/]+)\/([^/]+)$/)
+    const voucherMatch = path.match(/^\/kredit\/vstupenka\/([^/]+)\/([^/]+)$/)
     const isBooking = /^\/my-booking\/[^/]+\/[^/]+$/.test(path)
 
-    if (kioskMatch) {
+    if (voucherMatch) {
+      const [, voucherId, token] = voucherMatch
+      const snap = await getDoc(doc(db, 'creditVouchers', voucherId))
+      if (!snap.exists()) {
+        setResult({ kind: 'invalid' })
+        return
+      }
+      const voucher = { id: snap.id, ...snap.data() } as CreditVoucher & { id: string }
+      setResult({
+        kind: 'voucher',
+        voucher,
+        tokenValid: voucher.token === token,
+        wasAlreadyCheckedIn: voucher.status !== 'active',
+        wasAlreadyCheckedInAt: voucher.checkedInAt
+      })
+    } else if (kioskMatch) {
       const [, orderId, token] = kioskMatch
       const snap = await getDoc(doc(db, 'kioskOrders', orderId))
       if (!snap.exists() || snap.data().cancellationToken !== token) {
@@ -237,6 +271,21 @@ export default function QrScanPage() {
     }
   }
 
+  const handleMarkVoucherUsed = async () => {
+    if (!result || result.kind !== 'voucher' || !user) return
+    setBusyId(result.voucher.id)
+    try {
+      await markCreditVoucherUsed(result.voucher.id, user.uid)
+      setResult({ ...result, voucher: { ...result.voucher, status: 'used', checkedInAt: new Date(), checkedInBy: user.uid } })
+      if (staff) triggerGateOpen(staff.clubId)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const isVoucherExpired =
+    result?.kind === 'voucher' ? (result.voucher.expiresAt as unknown as Timestamp).toMillis() <= Date.now() : false
+
   const handleMarkBundlePresent = async () => {
     if (!result || result.kind !== 'bundle' || !result.selectedSessionId || !user || !staff) return
     setBusyId(result.reg.id)
@@ -319,7 +368,7 @@ export default function QrScanPage() {
             <CardTitle className="text-white text-lg">
               {result.kind === 'session' || result.kind === 'bundle'
                 ? result.reg.name
-                : result.kind === 'kiosk'
+                : result.kind === 'kiosk' || result.kind === 'voucher'
                   ? t('kiosk.ticketTitle')
                   : t('qrScan.resultTitle')}
             </CardTitle>
@@ -352,6 +401,40 @@ export default function QrScanPage() {
                   >
                     {result.order.checkedInAt ? t('trainerRoster.checkedIn') : t('trainerRoster.markPresent')}
                   </Button>
+                )}
+              </div>
+            )}
+
+            {result.kind === 'voucher' && (
+              <div className="space-y-3">
+                {!result.tokenValid ? (
+                  <p className="text-status-danger text-sm">{t('qrScan.invalidCode')}</p>
+                ) : (
+                  <>
+                    <div className="text-text-secondary text-sm space-y-1">
+                      <p className="text-white">
+                        {result.voucher.productName} — {result.voucher.variantName}
+                      </p>
+                      <p>{t('qrScan.voucherValue', { amount: result.voucher.amount.toFixed(2) })}</p>
+                    </div>
+                    {isVoucherExpired && result.voucher.status === 'active' && (
+                      <p className="text-status-muted text-sm">{t('qrScan.voucherExpired')}</p>
+                    )}
+                    {result.wasAlreadyCheckedIn && (
+                      <p className="text-status-danger text-sm font-semibold bg-status-danger/10 border border-status-danger/30 rounded-md px-3 py-2">
+                        {t('qrScan.alreadyScannedWarning', { time: formatCheckedInAt(result.wasAlreadyCheckedInAt) })}
+                      </p>
+                    )}
+                    {result.voucher.status === 'active' && !isVoucherExpired && (
+                      <Button
+                        onClick={handleMarkVoucherUsed}
+                        disabled={busyId === result.voucher.id}
+                        className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+                      >
+                        {t('trainerRoster.markPresent')}
+                      </Button>
+                    )}
+                  </>
                 )}
               </div>
             )}

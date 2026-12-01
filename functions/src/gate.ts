@@ -65,6 +65,13 @@ const SESSION_CANCEL_PATH = /^\/treningy\/zrusit\/([^/]+)\/([^/]+)$/;
 // param to resolve here at all.
 const KIOSK_CHECKIN_PATH = /^\/kiosk\/vstup\/([^/]+)\/([^/]+)$/;
 
+// A credit voucher's own QR (see drawCreditVoucher, functions/src/
+// loyalty.ts) — one voucher is always exactly one ticket (a multi-ticket
+// draw makes several separate vouchers/QRs, same "every ticket its own
+// code" rule as the training registrations above), so there's no
+// `?ticket=` param to resolve here either.
+const CREDIT_VOUCHER_PATH = /^\/kredit\/vstupenka\/([^/]+)\/([^/]+)$/;
+
 /**
  * Polled-into by the ESP32's GM65 barcode/QR module (see
  * hardware/esp32-turnstile-gate) as `GET /gateScanCheckIn?data=<urlencoded
@@ -103,6 +110,30 @@ export const gateScanCheckIn = onRequest(async (req, res) => {
     ticketId = parsed.searchParams.get("ticket");
   } catch {
     res.status(200).send("0");
+    return;
+  }
+
+  const voucherMatch = pathname.match(CREDIT_VOUCHER_PATH);
+  if (voucherMatch) {
+    const [, voucherId, token] = voucherMatch;
+    const db = getFirestore();
+    const voucherRef = db.doc(`creditVouchers/${voucherId}`);
+    let shouldOpenVoucher = false;
+    try {
+      shouldOpenVoucher = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(voucherRef);
+        if (!snap.exists) return false;
+        const voucher = snap.data() as { clubId?: string; token?: string; status?: string; expiresAt?: Timestamp };
+        if (voucher.clubId !== clubId || voucher.token !== token) return false;
+        if (voucher.status !== "active") return false;
+        if (voucher.expiresAt && voucher.expiresAt.toMillis() <= Date.now()) return false;
+        tx.update(voucherRef, { status: "used", checkedInAt: Timestamp.now(), checkedInBy: "gate-scanner" });
+        return true;
+      });
+    } catch (err) {
+      logger.error("gateScanCheckIn: failed to validate/check in credit voucher", err);
+    }
+    res.status(200).send(shouldOpenVoucher ? "1" : "0");
     return;
   }
 

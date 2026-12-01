@@ -447,6 +447,8 @@
     "notValidNotice": "This registration was cancelled or has expired.",
     "notConfirmedNotice": "This registration isn't confirmed yet.",
     "alreadyScannedWarning": "This code was already checked in at {{time}} — make sure this isn't the same code being shared by more than one person.",
+    "voucherValue": "Value: {{amount}} €",
+    "voucherExpired": "This voucher has expired.",
     "pickSession": "Which session?",
     "selectSessionPlaceholder": "Select a session...",
     "scanNext": "Scan next",
@@ -914,7 +916,18 @@
     "verifyEmailSent": "We've sent a confirmation link to {{email}}. Click it, then sign in.",
     "verifyEmailPending": "Your e-mail isn't confirmed yet. Check your inbox and click the link, then sign in again.",
     "verifyEmailResent": "The confirmation link was sent again.",
-    "resendVerification": "Resend confirmation e-mail"
+    "resendVerification": "Resend confirmation e-mail",
+    "pointsLabel": "Loyalty points",
+    "creditLabel": "Credit",
+    "drawVoucherTitle": "Exchange credit for tickets",
+    "selectTicket": "Ticket type",
+    "quantity": "Quantity",
+    "totalPrice": "Total: {{amount}} €",
+    "drawButton": "Draw from credit",
+    "drawing": "Creating...",
+    "drawSuccess": "You drew {{count}} ticket(s). We've emailed them to {{email}} as a PDF with QR codes.",
+    "drawError": "Could not complete the exchange. Please try again.",
+    "drawInvalid": "Select a ticket type and enter a valid quantity."
   },
   "loyalty": {
     "title": "Loyalty program",

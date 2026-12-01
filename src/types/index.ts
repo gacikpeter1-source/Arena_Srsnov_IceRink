@@ -647,13 +647,35 @@ export interface LoyaltyTransaction {
 // A real ticket/entry drawn from a customer's pre-paid `credit` balance
 // (see Customer.credit's own doc comment) — the thing that actually
 // expires and either gets used or refunds the credit it was drawn from.
-// Written only by drawCreditVoucher (functions/src/loyalty.ts).
+// Created only by drawCreditVoucher (functions/src/loyalty.ts) — one
+// doc per ticket (a draw of several tickets creates several vouchers,
+// each with its own QR), same "every ticket its own code, no group QR"
+// rule the training/kiosk entrance scanners already enforce. `token` is
+// the QR's real secret (same shape/strength as every other emailed
+// cancel-link token in this app — see generateToken) — the doc id alone
+// is not enough to act on it. `kioskVariantId`/`productName`/
+// `variantName` tie a voucher back to the same priced ticket catalog the
+// entrance kiosk already uses (KioskVariant) so there's exactly one place
+// a ticket's price is ever set; the name fields are denormalized at draw
+// time purely for display, since a KioskProduct can be renamed/deleted
+// later without invalidating an already-drawn voucher's own record of
+// what it was for.
 export interface CreditVoucher {
   id: string
   clubId: string
   uid: string
   amount: number
+  kioskVariantId: string
+  productName: string
+  variantName: string
+  token: string
   status: 'active' | 'used' | 'expired'
+  // Set once, by whichever path (staff QrScanPage.tsx, or the ESP32 gate
+  // via gateScanCheckIn) scans it first — see firestore.rules' own
+  // narrow staff-write rule for this pair, mirroring KioskOrder's
+  // identical checkedInAt/checkedInBy shape.
+  checkedInAt?: Date
+  checkedInBy?: string
   expiresAt: Date
   createdAt: Date
 }

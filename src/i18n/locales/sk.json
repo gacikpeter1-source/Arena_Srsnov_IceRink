@@ -447,6 +447,8 @@
     "notValidNotice": "Táto registrácia bola zrušená alebo jej platnosť vypršala.",
     "notConfirmedNotice": "Táto registrácia ešte nie je potvrdená.",
     "alreadyScannedWarning": "Tento kód už bol naskenovaný o {{time}} — overte, či si ho niekto neposiela ďalej medzi viacerými ľuďmi.",
+    "voucherValue": "Hodnota: {{amount}} €",
+    "voucherExpired": "Platnosť tohto poukazu uplynula.",
     "pickSession": "Ktorý tréning?",
     "selectSessionPlaceholder": "Vyberte tréning...",
     "scanNext": "Skenovať ďalší",
@@ -914,7 +916,18 @@
     "verifyEmailSent": "Na adresu {{email}} sme poslali odkaz na potvrdenie. Kliknite na neho a potom sa prihláste.",
     "verifyEmailPending": "Váš e-mail ešte nie je potvrdený. Skontrolujte si schránku a kliknite na odkaz, potom sa znova prihláste.",
     "verifyEmailResent": "Odkaz na potvrdenie bol odoslaný znova.",
-    "resendVerification": "Poslať potvrdzovací e-mail znova"
+    "resendVerification": "Poslať potvrdzovací e-mail znova",
+    "pointsLabel": "Vernostné body",
+    "creditLabel": "Kredit",
+    "drawVoucherTitle": "Vymeniť kredit za vstupenky",
+    "selectTicket": "Typ vstupenky",
+    "quantity": "Počet kusov",
+    "totalPrice": "Spolu: {{amount}} €",
+    "drawButton": "Vybrať z kreditu",
+    "drawing": "Vytvára sa...",
+    "drawSuccess": "Vybrali ste {{count}} vstupeniek. Poslali sme ich na {{email}} ako PDF s QR kódmi.",
+    "drawError": "Výmenu sa nepodarilo vykonať. Skúste to znova.",
+    "drawInvalid": "Vyberte typ vstupenky a zadajte platný počet kusov."
   },
   "loyalty": {
     "title": "Odmeňovací systém",

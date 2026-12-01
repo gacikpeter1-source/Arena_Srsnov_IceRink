@@ -180,11 +180,26 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Same reasoning as loyaltyTransactions above — drawCreditVoucher
-    // (functions/src/loyalty.ts) is the only writer.
+    // drawCreditVoucher (functions/src/loyalty.ts, Admin SDK) is the only
+    // writer for creation, balance-affecting fields, and the 48h-expiry
+    // refund job — same "client can never forge this" reasoning as
+    // loyaltyTransactions above. Read is public, not scoped to the owning
+    // customer, because the entrance scanner (QrScanPage.tsx, staff) and
+    // the ESP32 gate need to look a voucher up by its scanned id without
+    // being signed in as its own customer — same trust boundary every
+    // other emailed id+token pair in this app already uses (the token
+    // field is the real secret, checked before any action, not the read
+    // rule). The one client-writable exception mirrors kioskOrders' own
+    // one-time check-in rule exactly: staff may flip an active voucher to
+    // 'used' and stamp who/when, nothing else, ever.
     match /creditVouchers/{id} {
-      allow read: if isSignedIn() && request.auth.uid == resource.data.uid;
-      allow write: if false;
+      allow read: if true;
+      allow create: if false;
+      allow update: if (isTrainer() || isStaffMember())
+        && resource.data.status == 'active'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'checkedInAt', 'checkedInBy'])
+        && request.resource.data.status == 'used';
+      allow delete: if false;
     }
 
     // Bookings: publicly creatable (anonymous booking, no login required)

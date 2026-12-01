@@ -1117,8 +1117,23 @@ a "pay now" choice with no actual charge behind it would be misleading, so
 this stays a single-path flow (pay-at-the-door only, informally) until
 Stripe or similar is actually wired in.
 
-**Planned next**: an ESP32-driven electromagnetic door lock triggered by a
-valid scan — not built yet; this pass is the software check-in only.
+**Built: an ESP32-driven electromagnetic door lock/turnstile triggered by a
+valid scan.** `functions/src/gate.ts` is the read/consume half —
+`gateStatus` (polled every ~1s as `GET /gateStatus?clubId=<id>`, returns
+plain `"1"`/`"0"`) and `gateScanCheckIn` (polled-into by the ESP32's GM65
+barcode/QR module as `GET /gateScanCheckIn?data=<scanned text>&clubId=<id>`
+— the GM65 hands the ESP32 the raw decoded string off a customer's own
+ticket QR, no validation done on the device itself). This is now the
+*primary* entrance path; `QrScanPage.tsx`'s phone-camera flow (above) is
+kept as the manual fallback for when the turnstile hardware is down —
+`triggerGateOpen` (`src/lib/gate.ts`) writes the same `gateTriggers/{clubId}`
+doc a legitimate phone-scan check-in also fires, so either path opens the
+same physical gate. `gateScanCheckIn` recognizes a training-ticket URL
+(`/treningy/zrusit/:regId/:token?ticket=`, group QRs never allowed — every
+real ticket its own code, checked in exactly once) and a kiosk order's own
+URL (`/kiosk/vstup/:orderId/:token`, checked in as one whole unit). See the
+"Kredit → vstupenky" note under the Loyalty program section for the third
+URL shape this same function recognizes (a credit voucher).
 
 ## Tournaments
 A quick-planning tool for a trainer/assistant/owner/superadmin to
@@ -4813,18 +4828,90 @@ scanned string is used directly, no `new URL()` parsing. Three actions
 through to `lib/loyalty.ts`'s wrappers and show the new balance or
 surface the callable's own error (e.g. "nemá dosť bodov") inline.
 
-**Deliberately deferred to later passes** (per the agreed phase
-sequencing — this pass is staff actions only): a customer drawing a real
-ticket from their own `credit` via `drawCreditVoucher` (plus the 48h
-voucher-expiry refund job that would sustain it — `CreditVoucher` is
-typed and ready, nothing writes to it yet); `transferLoyaltyBalance`
-(send points or credit to another account by e-mail/phone); automatic
+**Deferred past Fáza 2, now split across later phases**: `transferLoyaltyBalance`
+(send points or credit to another account by e-mail/phone) and automatic
 point-earning on an online Kiosk purchase (the `happy hour` multiplier
 and per-`KioskVariant` `loyaltyPointsEarned`/`loyaltyPointsPer10Percent`
 fields are typed on `Club.loyalty.arena`/`KioskVariant` already, but
 nothing reads them yet — `createKioskCheckoutSession`'s webhook doesn't
-award points). None of these needed any Fáza-2 data model rework to add
-later — the types/rules below are already shaped for them.
+award points) are both still future work — see the planning doc for
+sequencing. A customer drawing a real ticket from their own `credit` is
+built now, Fáza 3C, next.
+
+**Fáza 3 overview**: a club asked to extend the loyalty program three
+ways — owner-configurable point-earning rules (base rate + happy-hour +
+a new seasonal date-range bonus, not built yet), owner-configurable point
+*redemption* at online checkout (two modes active at once, customer picks
+— a fixed "N points = 1 ticket" exchange, and a fixed-block percentage
+discount, e.g. "5 points = 10% off"; not built yet), and credit → entrance
+vouchers (**built**, below). The three parts are independent and were
+explicitly agreed to ship in that C → B → A order, credit vouchers first
+since it doesn't touch any Stripe checkout flow.
+
+**Fáza 3C (built): "Kredit → vstupenky"** — a customer converts their own
+pre-paid `credit` into real, scannable entrance vouchers from `/moj-ucet`
+(`MyAccountPage.tsx`), rather than needing to go through a staff member or
+the entrance kiosk. Deliberately reuses the *exact same* priced ticket
+catalog the entrance kiosk already has (`KioskProduct.variants`,
+`fetchKioskProducts`) instead of a second price list — the customer picks
+a product/variant + quantity (always a fixed, catalog price; never a
+free-typed amount, so there's no way to under-report what a ticket is
+worth), and the app computes `price × quantity` itself. 1 credit unit = 1
+€, matching how `topUpCredit` already stores it.
+
+**One voucher = one ticket, always** — a `CreditVoucher` doc (`src/types/
+index.ts`) per ticket, each with its own secure `token` and its own QR,
+same "every ticket its own code, no group QR" rule the training/kiosk
+entrance scanners already enforce; a family drawing 5 tickets at once
+gets 5 separate vouchers in one draw. `drawCreditVoucher`
+(`functions/src/loyalty.ts`) is the only writer — re-derives the caller's
+own `customers/{uid}` doc from `request.auth.uid` (never trusts a
+client-passed customer id, unlike the staff actions above which look
+their target up by `customerNumber`), checks sufficient credit inside a
+single transaction covering the balance deduction + every voucher
+create + the `loyaltyTransactions` audit row (`type: 'creditDraw'`),
+then — outside the transaction, since this is unrelated to its atomicity
+— builds a one-page-per-voucher PDF (mirrors `payments.ts`'s own
+`buildTicketsPdfBase64` almost exactly) and emails it as a real
+attachment, never inline, same reasoning this app's every other QR-ticket
+email already follows. Capped at `MAX_VOUCHER_DRAW_QUANTITY` (20) per
+draw — a sanity bound, not a capacity limit.
+
+**48-hour expiry, with a real refund** — unlike most of this app's
+"reserve now, clean up later, no scheduled job strictly needed for
+correctness" pattern (pending bookings, training registrations), a
+voucher holds real pre-paid money, so leaving an expired one un-refunded
+would be a genuine bug, not just stale data. `expireCreditVouchers`
+(`functions/src/loyalty.ts`, `onSchedule("every 1 hours")`) finds every
+`'active'` voucher past its `expiresAt` and, inside its own transaction
+(re-checking `status == 'active'` to avoid a race against a legitimate
+scan happening at the same moment), flips it to `'expired'` and credits
+`amount` back onto the owning customer, logging a `loyaltyTransactions`
+row (`type: 'creditTopUp'` — a refund is indistinguishable from a
+top-up from the balance's own point of view, so no new transaction type
+was needed).
+
+**Entrance validation reuses the existing gate infrastructure, not a new
+scanner.** This app already has a real ESP32 turnstile integration (see
+the "Entrance QR-scan check-in" section above, `functions/src/gate.ts`) —
+a voucher's QR is just a third URL shape that same `gateScanCheckIn`
+function now recognizes (`/kredit/vstupenka/:voucherId/:token`,
+`CREDIT_VOUCHER_PATH`), validating token + `status == 'active'` +
+not-yet-expired inside one transaction before flipping it to `'used'`.
+`QrScanPage.tsx` (the phone-camera manual fallback) gained a matching
+`'voucher'` result kind for when the turnstile hardware is down — same
+reuse/sharing warning UX the training/kiosk variants already show
+(`wasAlreadyCheckedIn` snapshotted at scan time). Marking used from that
+manual path is a direct client Firestore write (`markCreditVoucherUsed`,
+`lib/loyalty.ts`), not a callable — `firestore.rules`' `creditVouchers`
+rule gained a narrow staff-only exception mirroring `kioskOrders`' own
+one-time check-in rule exactly (can only flip `'active'` → `'used'` +
+stamp `checkedInAt`/`checkedInBy`, nothing else, ever); creation and every
+balance-affecting write stay Admin-SDK-only as before. Read access
+broadened from "owning customer only" to fully public, same reasoning
+`kioskOrders`/`trainingRegistrations` already use — the scanner needs to
+look a voucher up by its scanned id without being signed in as its own
+customer, and the `token` field (not the read rule) is the real secret.
 
 ## First task
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 

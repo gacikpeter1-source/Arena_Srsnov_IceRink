@@ -27,7 +27,7 @@ export {
   createKioskTerminalPaymentIntent
 } from "./payments";
 export { gateStatus, gateScanCheckIn } from "./gate";
-export { addLoyaltyPoints, redeemLoyaltyPoints, topUpCredit } from "./loyalty";
+export { addLoyaltyPoints, redeemLoyaltyPoints, topUpCredit, drawCreditVoucher, expireCreditVouchers } from "./loyalty";
 
 initializeApp();
 
