@@ -137,6 +137,25 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
+    // Loyalty program, Fáza 1: customer accounts — a real login, but a
+    // fully separate identity from `staff` (see Customer in
+    // src/types/index.ts). No roster/public read at all — unlike
+    // `staff`, nobody but the customer themselves ever needs to see this
+    // doc in this phase.
+    match /customers/{uid} {
+      // Self-registration: create your OWN doc only.
+      allow create: if isSignedIn() && request.auth.uid == uid
+        && request.resource.data.uid == uid;
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      // Scoped to profile fields only. Once loyalty points/credit land on
+      // this doc (Fáza 2), a customer must never be able to grant
+      // themselves points by writing straight to their own doc — that
+      // will need a narrower rule (or a Cloud Function) by then, not a
+      // wider one.
+      allow update: if isSignedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone']);
+    }
+
     // Bookings: publicly creatable (anonymous booking, no login required)
     // and publicly readable so a customer can look themselves up by
     // confirmation code + email, or via their emailed cancel-link token.

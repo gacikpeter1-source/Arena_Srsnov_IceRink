@@ -4675,6 +4675,77 @@ Superseded original plan (kept for history): Arena-Srsnov would own
 the production domain and link to this app instead, joined via 
 Next.js/Vite Multi-Zone-style rewrites.
 
+## Loyalty program ("vernostný program")
+
+A fifth, independent planning domain (alongside Training Reservations,
+Tournaments, Rink team schedule, Cognitive training) — but unlike those,
+this one introduces the app's first real **public customer identity**.
+Customers earn points on purchases (ice bookings now, café later) and
+redeem them for a % discount; a separate pre-paid credit wallet lets a
+customer draw real tickets from money paid up front. Points/credit are
+**domain-scoped, not one shared pool** — a café balance and an Arena
+Sršňov balance are independent, each with its own earning rate and
+discount-mode setting (whole-purchase vs. per-ticket). Both the café
+integration (pending: the café's own MK-soft POS turned out to have an
+API, being investigated) and the points/credit/happy-hour/transfer data
+model are later phases — see the live planning doc for the full,
+evolving spec (not duplicated here since it's still being refined with
+the client).
+
+**Fáza 1 (built): customer accounts, identity only — no points/credit
+yet.** Per explicit product direction, this is additive: the existing
+anonymous (no-login) booking flow is completely unchanged for anyone who
+doesn't register. A customer account is a real password-based Firebase
+Auth login (`Customer` in `src/types/index.ts`, `customers/{uid}`) —
+**fully independent from `staff`**, not a fifth role of it: one Firebase
+Auth uid can hold a `staff` doc, a `customers` doc, both (e.g. a trainer
+who's also a paying customer), or neither. `AuthContext` resolves both in
+the same `onAuthStateChanged` listener (one `Promise.all` instead of a
+second round-trip), exposing `customer` alongside the existing `staff`.
+
+Public signup (`/registracia`, `CustomerSignupPage.tsx`) and sign-in
+(`/prihlasenie`, `CustomerLoginPage.tsx`) are separate pages from the
+staff ones (`/admin/signup`, `/admin/login`) — same Firebase Auth pool,
+different audience, so reusing the staff pages' copy ("Prihlásenie pre
+personál") would be wrong here. Unlike staff self-signup, there's no
+`'pending'`-until-approved step — a new customer account grants nothing
+beyond "this is my own loyalty profile," so there's nothing to gate.
+Password reset reuses the exact same `resetPassword`
+(`sendPasswordResetEmail`) staff already use — one hosted Firebase Auth
+flow, no second mechanism needed for a second audience.
+
+**The personal QR has no uniqueness check, deliberately.** `Customer.customerNumber`
+(an 8-digit random string, `generateCustomerNumber()` in `lib/customers.ts`)
+is shown next to the QR as a manual-entry fallback. A collision-check
+query (`where('customerNumber','==',candidate)`, the same pattern
+`ensureTournamentTvCode` uses for tournaments) doesn't work here:
+`firestore.rules`' `customers/{uid}` read rule only lets a customer read
+their OWN doc, so a query across the collection would always come back
+empty regardless of what already exists — there's no way to see other
+customers' numbers to check against. Random-8-digit collision risk is
+negligible at this club's scale; a real uniqueness guarantee, if ever
+needed (e.g. a staff "find by number" tool), would have to move
+server-side (Admin SDK bypasses the same rule).
+
+`/moj-ucet` (`MyAccountPage.tsx`, behind a new `CustomerProtectedRoute` —
+a direct sibling of the staff-only `ProtectedRoute`, gated on `customer`
+instead of `staff`) shows name/email/phone and the QR (reusing
+`QrCodeDisplay` as-is) — no points/credit section yet, that's Fáza 2.
+`firestore.rules`' `customers/{uid}` update rule is already scoped to
+`hasOnly(['name', 'phone'])` ahead of that phase specifically so a
+customer can never grant themselves points by writing straight to their
+own doc once that field exists — narrowing it later would be backwards
+from widening it now.
+
+**Header shows both identities layered, never swapped.** Per explicit
+product direction (a trainer who's also a loyalty customer should see
+both): `HeaderMenu.tsx`'s trigger shows `staff?.name ?? customer?.name`,
+and the opened dropdown renders the staff identity block AND the
+customer identity block independently (`{staff && …}` then
+`{customer && …}`, no either/or). A "Môj účet" / "Prihlásiť sa /
+Registrácia" link (depending on `customer`) sits next to the existing
+"Moja rezervácia" link.
+
 ## First task
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 

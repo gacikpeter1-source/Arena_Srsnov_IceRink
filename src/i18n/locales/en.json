@@ -36,7 +36,9 @@
     "subscription": "Pricing / My plan",
     "manageKiosk": "Kiosk — items & prices",
     "website": "Website",
-    "contactUs": "Contact us"
+    "contactUs": "Contact us",
+    "myAccount": "My account",
+    "customerLogin": "Sign in / Sign up"
   },
   "hub": {
     "tagline": "Book your ice time, book training or ice skating session and more — all in one place.",
@@ -892,5 +894,19 @@
       "fullscreen": "Fullscreen",
       "exitFullscreen": "Exit fullscreen"
     }
+  },
+  "customer": {
+    "loginTitle": "Customer sign in",
+    "signupTitle": "Create a customer account",
+    "signUp": "Sign up",
+    "signingUp": "Creating account...",
+    "signupError": "Could not create account. The email may already be in use.",
+    "invalidCredentials": "Invalid email or password.",
+    "createAccount": "Create a customer account",
+    "haveAccount": "Already have an account? Sign in",
+    "accountTitle": "My account",
+    "yourQr": "Your loyalty QR code",
+    "yourNumber": "Personal number: {{number}}",
+    "logout": "Sign out"
   }
 }

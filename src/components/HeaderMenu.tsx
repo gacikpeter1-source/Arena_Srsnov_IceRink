@@ -25,7 +25,7 @@ interface HeaderMenuProps {
  */
 export default function HeaderMenu({ club }: HeaderMenuProps) {
   const { t } = useTranslation()
-  const { staff } = useAuth()
+  const { staff, customer } = useAuth()
   const { canInstall } = usePwaInstall()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -67,8 +67,8 @@ export default function HeaderMenu({ club }: HeaderMenuProps) {
         aria-label={t('nav.menu')}
         aria-expanded={open}
       >
-        {staff ? (
-          <span className="max-w-[8rem] truncate">{staff.name}</span>
+        {staff || customer ? (
+          <span className="max-w-[8rem] truncate">{staff ? staff.name : customer!.name}</span>
         ) : (
           <Menu className="h-5 w-5" />
         )}
@@ -81,6 +81,15 @@ export default function HeaderMenu({ club }: HeaderMenuProps) {
             <div className="px-4 py-2 border-b border-border mb-1">
               <p className="text-white text-sm font-medium truncate">{staff.name}</p>
               <p className="text-text-muted text-xs">{roleLabel}</p>
+            </div>
+          )}
+          {/* Layered, not swapped: the same person can hold a staff/trainer
+              role AND a loyalty account at once (e.g. a trainer who's also
+              a paying customer) — both blocks show together. */}
+          {customer && (
+            <div className="px-4 py-2 border-b border-border mb-1">
+              <p className="text-white text-sm font-medium truncate">{customer.name}</p>
+              <p className="text-text-muted text-xs">{t('customer.accountTitle')}</p>
             </div>
           )}
           {canInstall && (
@@ -184,6 +193,13 @@ export default function HeaderMenu({ club }: HeaderMenuProps) {
             className="block px-4 py-2 text-sm text-text-secondary hover:text-primary hover:bg-background-dark"
           >
             {t('nav.manageBooking')}
+          </Link>
+          <Link
+            to={customer ? '/moj-ucet' : '/prihlasenie'}
+            onClick={() => setOpen(false)}
+            className="block px-4 py-2 text-sm text-text-secondary hover:text-primary hover:bg-background-dark"
+          >
+            {customer ? t('nav.myAccount') : t('nav.customerLogin')}
           </Link>
           {canViewSubscription && (
             <Link

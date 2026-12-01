@@ -3,17 +3,23 @@ import { createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEm
 import { doc, getDoc, setDoc } from 'firebase/firestore'
 import { auth, db } from '@/lib/firebase'
 import { redeemTrainerInviteCode } from '@/lib/trainerInvites'
-import { StaffUser } from '@/types'
+import { generateCustomerNumber } from '@/lib/customers'
+import { StaffUser, Customer } from '@/types'
 
 const CLUB_ID = import.meta.env.VITE_CLUB_ID
 
 interface AuthContextValue {
   user: User | null
   staff: StaffUser | null
+  // Independent of `staff` — see Customer's own doc comment: one
+  // Firebase Auth uid can hold a staff doc, a customer doc, both, or
+  // neither, so this is resolved alongside `staff`, never instead of it.
+  customer: Customer | null
   loading: boolean
   login: (email: string, password: string) => Promise<void>
   signup: (email: string, password: string, name: string) => Promise<void>
   signupTrainer: (email: string, password: string, name: string, inviteCode: string) => Promise<void>
+  customerSignup: (email: string, password: string, name: string, phone: string) => Promise<void>
   logout: () => Promise<void>
   resetPassword: (email: string) => Promise<void>
 }
@@ -23,6 +29,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [staff, setStaff] = useState<StaffUser | null>(null)
+  const [customer, setCustomer] = useState<Customer | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -38,7 +45,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(true)
       setUser(firebaseUser)
       if (firebaseUser) {
-        const staffSnap = await getDoc(doc(db, 'staff', firebaseUser.uid))
+        const [staffSnap, customerSnap] = await Promise.all([
+          getDoc(doc(db, 'staff', firebaseUser.uid)),
+          getDoc(doc(db, 'customers', firebaseUser.uid))
+        ])
         // The staff/{uid} doc's own data never stores `uid` as a field (it's
         // just the doc's id) — force it from the real authenticated user
         // here rather than trusting the raw Firestore data, which left
@@ -46,8 +56,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // signed in normally (only the two signup flows, which build this
         // object by hand right after creating the doc, ever set it).
         setStaff(staffSnap.exists() ? ({ ...(staffSnap.data() as StaffUser), uid: firebaseUser.uid }) : null)
+        setCustomer(customerSnap.exists() ? ({ ...(customerSnap.data() as Customer), uid: firebaseUser.uid }) : null)
       } else {
         setStaff(null)
+        setCustomer(null)
       }
       setLoading(false)
     })
@@ -107,6 +119,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStaff(newStaff)
   }
 
+  // Customer self-registration — unlike staff signup, there's no
+  // approval queue: a new customer account is immediately usable (it
+  // grants no permissions beyond "this is my own loyalty profile", so
+  // there's nothing to gate behind an owner's approval the way a staff
+  // role is).
+  const customerSignup = async (email: string, password: string, name: string, phone: string) => {
+    const cred = await createUserWithEmailAndPassword(auth, email, password)
+    const newCustomer: Customer = {
+      uid: cred.user.uid,
+      clubId: CLUB_ID,
+      email,
+      name,
+      phone,
+      customerNumber: generateCustomerNumber(),
+      createdAt: new Date()
+    }
+    await setDoc(doc(db, 'customers', cred.user.uid), newCustomer)
+    setCustomer(newCustomer)
+  }
+
   const logout = async () => {
     await signOut(auth)
   }
@@ -123,7 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, staff, loading, login, signup, signupTrainer, logout, resetPassword }}>
+    <AuthContext.Provider value={{ user, staff, customer, loading, login, signup, signupTrainer, customerSignup, logout, resetPassword }}>
       {children}
     </AuthContext.Provider>
   )

@@ -21,7 +21,11 @@ import TrainingPaymentStatusPage from './pages/TrainingPaymentStatusPage'
 import AdminLoginPage from './pages/admin/AdminLoginPage'
 import AdminSignupPage from './pages/admin/AdminSignupPage'
 import TrainerSignupPage from './pages/admin/TrainerSignupPage'
+import CustomerSignupPage from './pages/CustomerSignupPage'
+import CustomerLoginPage from './pages/CustomerLoginPage'
+import MyAccountPage from './pages/MyAccountPage'
 import ProtectedRoute from './components/ProtectedRoute'
+import CustomerProtectedRoute from './components/CustomerProtectedRoute'
 import LanguageSwitcher from './components/LanguageSwitcher'
 import HeaderMenu from './components/HeaderMenu'
 import { useAuth } from './contexts/AuthContext'
@@ -149,6 +153,18 @@ export default function App() {
           <Route path="/admin/login" element={<AdminLoginPage />} />
           <Route path="/admin/signup" element={<AdminSignupPage />} />
           <Route path="/admin/signup-trainer" element={<TrainerSignupPage />} />
+          {/* Loyalty program, Fáza 1 — customer accounts, fully separate
+              from the staff login above (see Customer in src/types/index.ts). */}
+          <Route path="/registracia" element={<CustomerSignupPage />} />
+          <Route path="/prihlasenie" element={<CustomerLoginPage />} />
+          <Route
+            path="/moj-ucet"
+            element={
+              <CustomerProtectedRoute>
+                <MyAccountPage />
+              </CustomerProtectedRoute>
+            }
+          />
           <Route
             path="/admin"
             element={

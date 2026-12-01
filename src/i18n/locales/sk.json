@@ -36,7 +36,9 @@
     "subscription": "Cenník / Môj plán",
     "manageKiosk": "Kiosk — položky a ceny",
     "website": "Webová stránka",
-    "contactUs": "Kontaktujte nás"
+    "contactUs": "Kontaktujte nás",
+    "myAccount": "Môj účet",
+    "customerLogin": "Prihlásiť sa / Registrácia"
   },
   "hub": {
     "tagline": "Rezervujte si ľad, prihláste sa na tréning alebo verejné korčuľovanie a ďalšie služby — všetko na jednom mieste.",
@@ -892,5 +894,19 @@
       "fullscreen": "Celá obrazovka",
       "exitFullscreen": "Ukončiť celú obrazovku"
     }
+  },
+  "customer": {
+    "loginTitle": "Prihlásenie zákazníka",
+    "signupTitle": "Vytvoriť zákaznícky účet",
+    "signUp": "Zaregistrovať sa",
+    "signingUp": "Vytvára sa účet...",
+    "signupError": "Účet sa nepodarilo vytvoriť. E-mail sa možno už používa.",
+    "invalidCredentials": "Nesprávny e-mail alebo heslo.",
+    "createAccount": "Vytvoriť zákaznícky účet",
+    "haveAccount": "Už máte účet? Prihláste sa",
+    "accountTitle": "Môj účet",
+    "yourQr": "Váš vernostný QR kód",
+    "yourNumber": "Osobné číslo: {{number}}",
+    "logout": "Odhlásiť sa"
   }
 }

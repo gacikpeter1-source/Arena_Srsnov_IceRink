@@ -538,6 +538,34 @@ export interface StaffUser {
 }
 
 // ---------------------------------------------------------------------
+// Loyalty program, Fáza 1: customer accounts. A regular customer (never
+// the `staff` collection — a real login, but a fully separate identity
+// from staff/trainers; one Firebase Auth uid can hold a `staff` doc, a
+// `customers` doc, both, or neither) gets a real password-based account
+// so the app can recognize "this is the same person" across visits — see
+// CLAUDE.md's loyalty-program design notes. Deliberately opt-in: the
+// existing anonymous booking flow is unchanged for anyone who doesn't
+// register. `loyaltyPoints`/`credit` land in Fáza 2 — this phase only
+// builds the identity (account + QR) they'll attach to.
+export interface Customer {
+  uid: string
+  clubId: string
+  email: string
+  name: string
+  phone: string
+  // A short random number shown next to the QR as a manual-entry
+  // fallback (e.g. if a QR won't scan) — generated client-side with no
+  // uniqueness check against other customers, since `firestore.rules`
+  // only lets a customer read their OWN doc, so a collision-check query
+  // would always come back empty regardless of what already exists.
+  // Random-8-digit collision risk is negligible at this club's scale; if
+  // a real uniqueness guarantee is ever needed (e.g. a staff "find by
+  // number" tool), generate it server-side instead.
+  customerNumber: string
+  createdAt: Date
+}
+
+// ---------------------------------------------------------------------
 // Training reservations (korčuľovanie) — a second, independent booking
 // domain living in the same app/Firebase project/Auth as ice-rink
 // bookings above, so staff share one login. See CLAUDE.md's "Training
