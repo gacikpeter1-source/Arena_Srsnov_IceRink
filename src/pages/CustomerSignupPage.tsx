@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/contexts/AuthContext'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -11,13 +11,16 @@ import BackButton from '@/components/BackButton'
 export default function CustomerSignupPage() {
   const { t } = useTranslation()
   const { customerSignup } = useAuth()
-  const navigate = useNavigate()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  // No navigation to /moj-ucet on success — the real customer doc doesn't
+  // exist yet (see AuthContext.customerSignup's own doc comment), so
+  // there's nothing there to show. Just tell them to check their inbox.
+  const [signupDone, setSignupDone] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -25,13 +28,29 @@ export default function CustomerSignupPage() {
     setSubmitting(true)
     try {
       await customerSignup(email, password, name, phone)
-      navigate('/moj-ucet')
+      setSignupDone(true)
     } catch (err) {
       console.error('Customer sign up failed:', err)
       setError(t('customer.signupError'))
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (signupDone) {
+    return (
+      <div className="content-container py-12 max-w-sm mx-auto">
+        <BackButton fallback="/" />
+        <Card className="arena-card">
+          <CardHeader>
+            <CardTitle className="text-white">{t('customer.verifyEmailTitle')}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-text-secondary text-sm">{t('customer.verifyEmailSent', { email })}</p>
+          </CardContent>
+        </Card>
+      </div>
+    )
   }
 
   return (

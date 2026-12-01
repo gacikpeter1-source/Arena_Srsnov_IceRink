@@ -907,6 +907,11 @@
     "accountTitle": "Môj účet",
     "yourQr": "Váš vernostný QR kód",
     "yourNumber": "Osobné číslo: {{number}}",
-    "logout": "Odhlásiť sa"
+    "logout": "Odhlásiť sa",
+    "verifyEmailTitle": "Potvrďte svoj e-mail",
+    "verifyEmailSent": "Na adresu {{email}} sme poslali odkaz na potvrdenie. Kliknite na neho a potom sa prihláste.",
+    "verifyEmailPending": "Váš e-mail ešte nie je potvrdený. Skontrolujte si schránku a kliknite na odkaz, potom sa znova prihláste.",
+    "verifyEmailResent": "Odkaz na potvrdenie bol odoslaný znova.",
+    "resendVerification": "Poslať potvrdzovací e-mail znova"
   }
 }

@@ -1,10 +1,10 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
-import { createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, User } from 'firebase/auth'
-import { doc, getDoc, setDoc } from 'firebase/firestore'
+import { createUserWithEmailAndPassword, onAuthStateChanged, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, User } from 'firebase/auth'
+import { deleteDoc, doc, getDoc, setDoc } from 'firebase/firestore'
 import { auth, db } from '@/lib/firebase'
 import { redeemTrainerInviteCode } from '@/lib/trainerInvites'
 import { generateCustomerNumber } from '@/lib/customers'
-import { StaffUser, Customer } from '@/types'
+import { StaffUser, Customer, PendingCustomerSignup } from '@/types'
 
 const CLUB_ID = import.meta.env.VITE_CLUB_ID
 
@@ -15,21 +15,35 @@ interface AuthContextValue {
   // Firebase Auth uid can hold a staff doc, a customer doc, both, or
   // neither, so this is resolved alongside `staff`, never instead of it.
   customer: Customer | null
+  // True when `user` is signed in, has no `customers` doc yet, but DOES
+  // have an unverified `pendingCustomerSignups` one — i.e. "mid email
+  // verification", not "never signed up as a customer at all". Lets
+  // CustomerProtectedRoute show a real "verify your e-mail" notice
+  // instead of just silently bouncing to the login page.
+  pendingEmailVerification: boolean
   loading: boolean
   login: (email: string, password: string) => Promise<void>
   signup: (email: string, password: string, name: string) => Promise<void>
   signupTrainer: (email: string, password: string, name: string, inviteCode: string) => Promise<void>
   customerSignup: (email: string, password: string, name: string, phone: string) => Promise<void>
+  resendVerificationEmail: () => Promise<void>
   logout: () => Promise<void>
   resetPassword: (email: string) => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined)
 
+// Where Firebase's own hosted "your e-mail is verified" page sends the
+// customer back to — same hosted-flow reasoning resetPassword below
+// already uses, just with a continue URL into this app instead of
+// Firebase's generic default landing page.
+const EMAIL_VERIFICATION_RETURN_URL = `${window.location.origin}/prihlasenie`
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [staff, setStaff] = useState<StaffUser | null>(null)
   const [customer, setCustomer] = useState<Customer | null>(null)
+  const [pendingEmailVerification, setPendingEmailVerification] = useState(false)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -56,10 +70,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // signed in normally (only the two signup flows, which build this
         // object by hand right after creating the doc, ever set it).
         setStaff(staffSnap.exists() ? ({ ...(staffSnap.data() as StaffUser), uid: firebaseUser.uid }) : null)
-        setCustomer(customerSnap.exists() ? ({ ...(customerSnap.data() as Customer), uid: firebaseUser.uid }) : null)
+
+        if (customerSnap.exists()) {
+          setCustomer({ ...(customerSnap.data() as Customer), uid: firebaseUser.uid })
+          setPendingEmailVerification(false)
+        } else {
+          // No real customer doc yet — either this account never signed up
+          // as a customer at all, or it's mid email-verification. Only
+          // pay for the extra read when there's actually a chance of the
+          // latter (no customer doc already ruled that in/out above).
+          const pendingSnap = await getDoc(doc(db, 'pendingCustomerSignups', firebaseUser.uid))
+          if (pendingSnap.exists() && firebaseUser.emailVerified) {
+            // Verified since the pending doc was written — finalize now,
+            // on this first verified sign-in: create the real customer
+            // doc from what signup collected, then drop the pending one.
+            const pending = pendingSnap.data() as PendingCustomerSignup
+            const newCustomer: Customer = {
+              uid: firebaseUser.uid,
+              clubId: pending.clubId,
+              email: pending.email,
+              name: pending.name,
+              phone: pending.phone,
+              customerNumber: pending.customerNumber,
+              createdAt: new Date()
+            }
+            await setDoc(doc(db, 'customers', firebaseUser.uid), newCustomer)
+            await deleteDoc(doc(db, 'pendingCustomerSignups', firebaseUser.uid))
+            setCustomer(newCustomer)
+            setPendingEmailVerification(false)
+          } else {
+            setCustomer(null)
+            setPendingEmailVerification(pendingSnap.exists())
+          }
+        }
       } else {
         setStaff(null)
         setCustomer(null)
+        setPendingEmailVerification(false)
       }
       setLoading(false)
     })
@@ -120,13 +167,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   // Customer self-registration — unlike staff signup, there's no
-  // approval queue: a new customer account is immediately usable (it
-  // grants no permissions beyond "this is my own loyalty profile", so
-  // there's nothing to gate behind an owner's approval the way a staff
-  // role is).
+  // approval queue to gate on, but there IS an e-mail-verification gate:
+  // the real `customers` doc doesn't get created until the customer
+  // clicks the link Firebase's own hosted verification e-mail sends them
+  // (see onAuthStateChanged's finalize step above). Until then, what
+  // signup collected lives in `pendingCustomerSignups` only — never
+  // `customers` — so a typo'd/fake e-mail that's never verified never
+  // becomes a real customer record.
   const customerSignup = async (email: string, password: string, name: string, phone: string) => {
     const cred = await createUserWithEmailAndPassword(auth, email, password)
-    const newCustomer: Customer = {
+    await sendEmailVerification(cred.user, { url: EMAIL_VERIFICATION_RETURN_URL })
+    const pending: PendingCustomerSignup = {
       uid: cred.user.uid,
       clubId: CLUB_ID,
       email,
@@ -135,8 +186,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       customerNumber: generateCustomerNumber(),
       createdAt: new Date()
     }
-    await setDoc(doc(db, 'customers', cred.user.uid), newCustomer)
-    setCustomer(newCustomer)
+    await setDoc(doc(db, 'pendingCustomerSignups', cred.user.uid), pending)
+    setPendingEmailVerification(true)
+  }
+
+  const resendVerificationEmail = async () => {
+    if (!auth.currentUser) return
+    await sendEmailVerification(auth.currentUser, { url: EMAIL_VERIFICATION_RETURN_URL })
   }
 
   const logout = async () => {
@@ -155,7 +211,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, staff, customer, loading, login, signup, signupTrainer, customerSignup, logout, resetPassword }}>
+    <AuthContext.Provider value={{ user, staff, customer, pendingEmailVerification, loading, login, signup, signupTrainer, customerSignup, resendVerificationEmail, logout, resetPassword }}>
       {children}
     </AuthContext.Provider>
   )

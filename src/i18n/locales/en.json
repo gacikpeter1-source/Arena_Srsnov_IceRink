@@ -907,6 +907,11 @@
     "accountTitle": "My account",
     "yourQr": "Your loyalty QR code",
     "yourNumber": "Personal number: {{number}}",
-    "logout": "Sign out"
+    "logout": "Sign out",
+    "verifyEmailTitle": "Confirm your e-mail",
+    "verifyEmailSent": "We've sent a confirmation link to {{email}}. Click it, then sign in.",
+    "verifyEmailPending": "Your e-mail isn't confirmed yet. Check your inbox and click the link, then sign in again.",
+    "verifyEmailResent": "The confirmation link was sent again.",
+    "resendVerification": "Resend confirmation e-mail"
   }
 }

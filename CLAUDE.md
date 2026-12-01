@@ -4746,6 +4746,38 @@ customer identity block independently (`{staff && …}` then
 Registrácia" link (depending on `customer`) sits next to the existing
 "Moja rezervácia" link.
 
+**Follow-up: the real `customers` doc doesn't exist until the e-mail is
+verified — an anti-typo gate, same spirit as the booking domain's own
+pending-confirmation email.** `customerSignup` (`AuthContext.tsx`)
+creates the Firebase Auth account and sends Firebase's own hosted
+verification e-mail (`sendEmailVerification`, continue URL back to
+`/prihlasenie` — same "reuse Firebase Auth's hosted flow, no custom mail
+template" reasoning `resetPassword` already uses), but writes what
+signup collected (name/phone/customerNumber) to a new
+`pendingCustomerSignups/{uid}` doc instead of `customers/{uid}`. The real
+customer record only comes into existence the next time a verified user
+signs in with no `customers/{uid}` doc yet — `onAuthStateChanged`
+notices, creates the real doc from the pending one, and deletes the
+pending doc (lazy finalize, no Cloud Function needed for the common
+case). `CustomerSignupPage.tsx` shows a "check your e-mail" screen
+instead of navigating to `/moj-ucet`, since there's nothing there yet;
+`CustomerProtectedRoute.tsx` distinguishes "not signed in at all"
+(→ `/prihlasenie`) from "signed in, pending verification"
+(→ an inline notice + "resend" button, via a new
+`pendingEmailVerification` flag/`resendVerificationEmail` on
+`AuthContext`) rather than just bouncing both cases to the same place.
+
+An abandoned signup (never verified) is hard-deleted after
+`PENDING_CUSTOMER_SIGNUP_RETENTION_DAYS` (7, `functions/src/index.ts`,
+`cleanupUnverifiedCustomerSignups`, `onSchedule("every 24 hours")`) —
+both the Firestore doc and its Firebase Auth account (Admin SDK,
+`deleteStaffAccount`'s own "an orphaned Auth account is still a real
+account someone could sign into" reasoning). Deliberately **not**
+deleted if the e-mail was verified but the client just hasn't signed
+back in yet to run the finalize step — the job checks
+`getAuth().getUser(uid).emailVerified` first and skips those, since
+that's a real soon-to-be customer, not an abandoned signup.
+
 ## First task
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 

@@ -156,6 +156,20 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone']);
     }
 
+    // Loyalty program, Fáza 1: a signup that hasn't verified its e-mail
+    // yet (see Customer/PendingCustomerSignup in src/types/index.ts and
+    // AuthContext.tsx's customerSignup/onAuthStateChanged) — never
+    // updated, only created at signup and deleted once finalized into a
+    // real `customers` doc (by the owning client) or cleaned up after 7
+    // days if still unverified (by `cleanupUnverifiedCustomerSignups`,
+    // Admin SDK, bypasses this rule).
+    match /pendingCustomerSignups/{uid} {
+      allow create: if isSignedIn() && request.auth.uid == uid
+        && request.resource.data.uid == uid;
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+    }
+
     // Bookings: publicly creatable (anonymous booking, no login required)
     // and publicly readable so a customer can look themselves up by
     // confirmation code + email, or via their emailed cancel-link token.

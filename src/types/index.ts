@@ -565,6 +565,28 @@ export interface Customer {
   createdAt: Date
 }
 
+// A customer signup whose e-mail hasn't been verified yet — holds
+// everything `customerSignup` collected (name/phone/customerNumber) so
+// nothing is lost between "account created, verification e-mail sent"
+// and "link clicked". Deliberately NOT a `customers` doc: the real
+// customer record only comes into existence once verified (see
+// AuthContext's onAuthStateChanged, which finalizes this into a real
+// `Customer` doc — and deletes this one — the next time a verified
+// user signs in with no `customers/{uid}` doc yet). Auto-deleted, Auth
+// account included, after PENDING_CUSTOMER_SIGNUP_RETENTION_DAYS (7,
+// functions/src/index.ts) if still unverified by then — but left alone
+// if verified and just not yet finalized, since that's a real
+// soon-to-be customer, not an abandoned signup.
+export interface PendingCustomerSignup {
+  uid: string
+  clubId: string
+  email: string
+  name: string
+  phone: string
+  customerNumber: string
+  createdAt: Date
+}
+
 // ---------------------------------------------------------------------
 // Training reservations (korčuľovanie) — a second, independent booking
 // domain living in the same app/Firebase project/Auth as ice-rink

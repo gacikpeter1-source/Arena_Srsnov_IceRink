@@ -847,6 +847,54 @@ export const cleanupOldFreeIceSlots = onSchedule("every 24 hours", async () => {
   logger.info("Old free ice slots cleanup finished", { deletedCount });
 });
 
+// Loyalty program, Fáza 1: a signup whose e-mail was never verified sits
+// in `pendingCustomerSignups` (see Customer/PendingCustomerSignup in
+// src/types/index.ts, AuthContext.tsx's customerSignup) rather than ever
+// becoming a real `customers` doc. Nothing deletes it on its own — the
+// lazy client-side finalize (next verified sign-in) has no urgency to
+// it — so, per explicit club confirmation, an abandoned one is
+// hard-deleted after PENDING_CUSTOMER_SIGNUP_RETENTION_DAYS (7): both the
+// pending Firestore doc AND its Firebase Auth account, same
+// deleteStaffAccount reasoning — an orphaned Auth account with no app
+// presence is still a real account someone could sign into. Deliberately
+// NOT deleted if the e-mail has since been verified but the client just
+// hasn't signed back in yet to run the finalize step — that's a real,
+// soon-to-be customer, not an abandoned signup, so it's simply left for
+// the next sign-in to finish.
+const PENDING_CUSTOMER_SIGNUP_RETENTION_DAYS = 7;
+
+export const cleanupUnverifiedCustomerSignups = onSchedule("every 24 hours", async () => {
+  const db = getFirestore();
+  const cutoffMillis = Date.now() - PENDING_CUSTOMER_SIGNUP_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+  const snap = await db
+    .collection("pendingCustomerSignups")
+    .where("createdAt", "<=", Timestamp.fromMillis(cutoffMillis))
+    .get();
+
+  let deletedCount = 0;
+  for (const docSnap of snap.docs) {
+    const uid = docSnap.id;
+    try {
+      const authUser = await getAuth().getUser(uid);
+      if (authUser.emailVerified) {
+        // Verified since the pending doc was written, just not yet
+        // finalized client-side — not abandoned, leave it for next sign-in.
+        continue;
+      }
+      await getAuth().deleteUser(uid);
+    } catch (err) {
+      // Auth user already gone some other way — nothing left to delete
+      // there, just clean up the stale pending doc below.
+      logger.warn("Auth user lookup/delete failed during pending signup cleanup", { uid, err: String(err) });
+    }
+    await docSnap.ref.delete();
+    deletedCount++;
+  }
+
+  logger.info("Unverified customer signup cleanup finished", { deletedCount });
+});
+
 // Monthly "how were our rinks used" Excel report, emailed to the club's own
 // contact address — see CLAUDE.md's "Monthly rink utilization report / data
 // retention" section for the full rationale. Reads straight from `bookings`
