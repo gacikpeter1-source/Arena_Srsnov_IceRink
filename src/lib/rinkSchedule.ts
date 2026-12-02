@@ -376,6 +376,31 @@ export async function renameRinkScheduleEntrySeries(entry: RinkScheduleEntry & {
   await updateDoc(doc(db, 'rinkScheduleEntries', entry.id), { teamName })
 }
 
+/**
+ * Sets (or clears) the STANDING default room/awayRoom for a recurring
+ * entry — the `entry.room`/`entry.awayRoom` fields every occurrence falls
+ * back to when it has no own `occurrenceRooms`/`occurrenceAwayRooms`
+ * override (see RinkScheduleEntry.room's own doc comment). This is the
+ * piece that was genuinely missing: rescheduleRinkScheduleOccurrence
+ * (above) only ever writes THAT one occurrence's own override, by design,
+ * so a room typed into the per-occurrence edit never became the series'
+ * own default — fine for a real one-off exception, but surprising for the
+ * much more common case of setting up (or correcting) a standing weekly
+ * course's locker room, which staff naturally did through the same "edit
+ * this occurrence" form. Every occurrence with no override of its own —
+ * including every one a `repeatForever` entry auto-generates going
+ * forward (see topUpForeverRinkScheduleEntries, functions/src/index.ts,
+ * which has no concept of per-occurrence overrides at all) — picks up the
+ * new default immediately, since the `?? entry.room` fallback is read
+ * live, not cached anywhere.
+ */
+export async function updateRinkScheduleEntryDefaultRoom(entryId: string, room: string, awayRoom: string): Promise<void> {
+  await updateDoc(doc(db, 'rinkScheduleEntries', entryId), {
+    room: room ? room : deleteField(),
+    awayRoom: awayRoom ? awayRoom : deleteField()
+  })
+}
+
 export interface SeriesTimeShiftResult {
   movedCount: number
   // Each date (yyyy-mm-dd) whose new rink/zone/time was already taken by

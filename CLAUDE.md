@@ -2582,6 +2582,43 @@ entry.room`) everywhere a room is displayed — the admin table and
 and the stale old one is dropped, rather than being written once and
 going stale the first time that occurrence moves again.
 
+**Follow-up: a room typed into the per-occurrence edit had no way to
+become the series' own standing default, so it silently vanished for
+every other occurrence — including every future one a `repeatForever`
+entry auto-generates.** A real report: a club set a Šatňa for a weekly
+recurring course via the normal "Upraviť" edit on that day's occurrence —
+it showed correctly for that one date, but the very next week's
+occurrence (an entirely different, already-existing `Booking` doc in the
+series, never individually edited) showed none at all, and neither would
+any future date `topUpForeverRinkScheduleEntries`
+(`functions/src/index.ts`) later creates to keep the rolling window full
+— that job has no concept of per-occurrence room overrides at all, so a
+freshly-created occurrence's room always falls back to `entry.room`,
+which this edit path never touched. There was genuinely no way, after
+creation, to set/change that standing default at all —
+`rescheduleRinkScheduleEntry` (which does patch `room` directly) only
+ever applies to a *single*, non-recurring entry; a recurring one's only
+room-editing path was always `rescheduleRinkScheduleOccurrence`, which by
+design only ever writes that one occurrence's own override, precisely so
+a genuine one-off exception (per this section's own example) doesn't leak
+onto the rest of the series.
+
+Both needs are real and don't conflict, so `RinkScheduleEditModal.tsx`
+now offers both: a new "Nastaviť túto šatňu ako štandardnú pre celú
+sériu" checkbox, shown only for a `seriesId` entry (mirrors the existing
+`renameWholeSeries`/`moveWholeSeriesTime` checkboxes right next to it) —
+checked, it also calls a new `updateRinkScheduleEntryDefaultRoom`
+(`lib/rinkSchedule.ts`), which plainly sets `entry.room`/`awayRoom`
+(`deleteField()` when cleared). Defaults to **checked** whenever editing
+a recurring entry — setting up or correcting a standing course's locker
+room is the overwhelming common case a staff member reaches for this
+form to do; unchecking it is the escape hatch for a genuine single-day
+exception. Since the display-side lookup (`occurrenceRooms[id] ??
+entry.room`) is read live, checking this box doesn't just fix *future*
+occurrences — it immediately corrects every other *already-existing*
+occurrence in the window that has no override of its own too, with no
+migration needed.
+
 **Cancelling one occurrence** (`handleCancelOccurrence` in
 `RinkSchedulePage.tsx`, a direct `cancelBooking` call — the same "staff
 are exempt from the cutoff" function `deleteRinkScheduleEntry` already

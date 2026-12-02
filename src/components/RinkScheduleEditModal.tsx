@@ -9,6 +9,7 @@ import {
   rescheduleRinkScheduleOccurrence,
   renameRinkScheduleEntrySeries,
   rescheduleRinkScheduleEntrySeriesTime,
+  updateRinkScheduleEntryDefaultRoom,
   RinkScheduleOccurrenceFields
 } from '@/lib/rinkSchedule'
 import { localizedName, withRoomPrefix, stripRoomPrefix } from '@/lib/utils'
@@ -75,6 +76,16 @@ export default function RinkScheduleEditModal({
   // is applied to every other live occurrence too, via
   // rescheduleRinkScheduleEntrySeriesTime.
   const [moveWholeSeriesTime, setMoveWholeSeriesTime] = useState(false)
+  // Only ever offered for a recurring entry — when checked, the typed
+  // room/awayRoom also becomes the series' own standing default
+  // (updateRinkScheduleEntryDefaultRoom), not just this one occurrence's
+  // override. Defaults to checked: a staff member editing a recurring
+  // course's room is, in the overwhelming common case, setting up/fixing
+  // the standing locker room for the whole course, not carving out a
+  // genuine one-off exception for this single day — see
+  // updateRinkScheduleEntryDefaultRoom's own doc comment for why this was
+  // missing before.
+  const [applyRoomToWholeSeries, setApplyRoomToWholeSeries] = useState(Boolean(entry.seriesId))
 
   // Mirrors the exact "sameSlot" check rescheduleRinkScheduleEntry/
   // rescheduleRinkScheduleOccurrence (lib/rinkSchedule.ts) make themselves:
@@ -106,6 +117,7 @@ export default function RinkScheduleEditModal({
     setError(null)
     setRenameWholeSeries(false)
     setMoveWholeSeriesTime(false)
+    setApplyRoomToWholeSeries(Boolean(entry.seriesId))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, occurrence.id])
 
@@ -166,6 +178,11 @@ export default function RinkScheduleEditModal({
       // by apply(), once here), which is harmless — same value either way.
       if (entry.seriesId && renameWholeSeries) {
         await renameRinkScheduleEntrySeries(entry, fields.teamName)
+      }
+      // After apply()/the time shift above, so the series' own standing
+      // default reflects whatever was actually just typed/saved.
+      if (entry.seriesId && applyRoomToWholeSeries) {
+        await updateRinkScheduleEntryDefaultRoom(entry.id, fields.room ?? '', fields.awayRoom ?? '')
       }
       onSaved()
       onClose()
@@ -261,6 +278,14 @@ export default function RinkScheduleEditModal({
               <Label className="text-white">{t('rinkSchedule.awayRoom')}</Label>
               <RoomPrefixInput prefix={t('rinkSchedule.awayRoom')} value={awayRoom} onChange={setAwayRoom} placeholder={t('rinkSchedule.awayRoomPlaceholder')} />
             </div>
+            {entry.seriesId && (
+              <div className="sm:col-span-2">
+                <label className="flex items-center gap-2 text-sm text-text-secondary">
+                  <input type="checkbox" checked={applyRoomToWholeSeries} onChange={(e) => setApplyRoomToWholeSeries(e.target.checked)} />
+                  {t('rinkSchedule.applyRoomToWholeSeries')}
+                </label>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>
