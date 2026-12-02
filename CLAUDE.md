@@ -5137,6 +5137,86 @@ camera, same as before. "Späť" from the scan step returns to whichever
 leaf form it came from (`returnStep`), so the cashier doesn't lose
 already-typed values just because the customer hasn't tapped their QR
 yet.
+
+**Follow-up: every amount is entered with a −/count/+ stepper, never
+typed — and "Uplatniť body pre zľavu" split into two dedicated
+ticket-count screens per mode, same mechanism "Pripísať body" already
+uses.** Previewed first as a static multi-screen mockup (an Artifact
+Design-canvas prototype) before touching this file, per explicit request
+— every `<Input type="number">` on this page is gone, replaced by a
+shared `Stepper` component (`−`/big number/`+`, matching the approved
+preview) so a cashier never has to type on a physical till:
+- **"Pripísať body za vstupenky"** (`earnForm`) — the stepper now counts
+  TICKETS sold (one `+` tap = one ticket), not points directly; the
+  points total (`ticketCount × earnPointsPerTicket`) is shown live
+  underneath as a derived caption, matching how the real loyalty rule
+  actually works ("za každý nákup sa pripočítajú body") rather than
+  making the cashier do that multiplication in their head.
+- **"Uplatniť body pre zľavu"** was renamed `menuRedeem` → "Uplatniť
+  zľavu alebo body" and split into three screens instead of one form
+  with a mode `<select>`: `redeemForm` is now just a plain mode picker
+  (two self-labeled buttons, "Percentuálna zľava" / "Výmena bodov za
+  vstup" — clicking either navigates straight into that mode's own
+  screen, no separate "Pokračovať" needed here since the click itself is
+  the navigation); `redeemPercentForm` shows the configured discount
+  tiers as selectable chips (`redemptionPercentTiers`, reusing the
+  existing `tierOption` i18n string) plus a ticket-count stepper — the
+  ticket count is bookkeeping/context only, since `computeRedemption`'s
+  own percent-tier cost is flat regardless of quantity (see
+  `functions/src/loyalty.ts`), so it doesn't change the points amount,
+  just gates "Pokračovať" alongside the tier pick; `redeemFixedForm` is
+  the exact same ticket-count stepper as "Pripísať body", just computing
+  points to *deduct* (`tickets × redemptionFixed.pointsPerTicket`)
+  instead of to add. Both leaf forms still end up calling the same
+  `redeemLoyaltyPoints` with one flat computed `points` number exactly
+  as before this split — `PendingAction`'s `redeem` case didn't need to
+  change shape at all.
+- **"Pripísať kredit"** (`creditTopUpForm`) — the stepper increments by
+  `CREDIT_TOP_UP_STEP` (5) € per tap instead of any number, since 5 € is
+  this club's smallest purchasable credit amount.
+- **"Použiť kredit"** (`creditUseForm`) — the `<select>` of kiosk
+  variants was replaced by the same vertical selectable-row list the
+  preview used (each row: product + variant name, price, a radio dot),
+  with a separate, smaller quantity stepper and a computed total
+  ("Odpočíta sa z kreditu") underneath. Unlike the design preview (which
+  showed a hardcoded example "Kredit zákazníka" balance for context),
+  production shows no such balance here at all — the whole point of
+  scanning the QR *last* is that the customer isn't identified yet at
+  this step, so there's nothing real to show.
+
+**New: an explicit "insufficient balance" screen, dismissed only by an
+OK tap — never silently folded into the generic error message.** Both
+`redeemLoyaltyPoints` and `drawCreditVoucherAsStaff` (via
+`performCreditVoucherDraw`'s `computeRedemption`/transaction checks) can
+fail specifically because the customer doesn't have enough points/credit
+— previously indistinguishable from any other failure, just
+`err.message` dumped inline on the scan screen. `functions/src/loyalty.ts`
+now attaches `{balance, needed}` as the `HttpsError`'s `details` on every
+"not enough points"/"not enough credit" throw (`redeemLoyaltyPoints`,
+both `computeRedemption` checks, and `performCreditVoucherDraw`'s own
+credit re-check) — the message strings are unchanged, this is additive.
+`DigitalCashRegisterPage.tsx`'s `handleConfirm` catch block
+(`getInsufficientDetails`) checks whether the thrown `FirebaseError`
+carries that shape before falling back to the generic
+`cashRegister.actionError` path; when it does, a dedicated red `step ===
+'insufficient'` card shows the real current balance and what was needed,
+with a single "OK" button (`resetAll`) — per explicit product direction,
+this one outcome does NOT auto-return, unlike every successful action
+(below), since it's the one case staff genuinely needs to read before
+moving on.
+
+**New: a successful action auto-returns to the menu on its own, ready
+for the next customer — a manual button is still offered to skip the
+wait.** Matches the originally-stated goal for this whole page ("po
+naskenovaní QR kódu sa kamera sama vypne a vráti sa znovu... pripravená
+na ďalšieho zákazníka") literally rather than only in spirit: `handleConfirm`'s
+success path still sets `step: 'result'` to show the outcome text, but
+now also arms a 2.5s `window.setTimeout(resetAll, ...)`
+(`autoReturnTimeoutRef`), cleared on unmount and whenever `resetAll`
+itself runs early (the manual "Nová transakcia" button, or navigating
+away mid-countdown) so it can never double-fire. The `insufficient`
+screen above is reached through the *same* catch block but deliberately
+never arms this timer.
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 
 form patterns, email mechanism (provider/trigger/templates), Tailwind 

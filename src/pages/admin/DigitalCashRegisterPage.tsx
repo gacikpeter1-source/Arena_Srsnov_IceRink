@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import QrScanner from 'qr-scanner'
 import QrScannerWorkerPath from 'qr-scanner/qr-scanner-worker.min.js?url'
-import { PlusCircle, Percent, Wallet, ChevronLeft } from 'lucide-react'
+import { FirebaseError } from 'firebase/app'
+import { PlusCircle, Percent, Wallet, ChevronLeft, AlertCircle } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useClubData } from '@/hooks/useClubData'
 import { fetchKioskProducts } from '@/lib/kiosk'
@@ -22,7 +23,18 @@ interface FlatVariant {
   variant: KioskVariant
 }
 
-type Step = 'menu' | 'creditMenu' | 'earnForm' | 'redeemForm' | 'creditTopUpForm' | 'creditUseForm' | 'scan' | 'result'
+type Step =
+  | 'menu'
+  | 'creditMenu'
+  | 'earnForm'
+  | 'redeemForm'
+  | 'redeemPercentForm'
+  | 'redeemFixedForm'
+  | 'creditTopUpForm'
+  | 'creditUseForm'
+  | 'scan'
+  | 'result'
+  | 'insufficient'
 
 type PendingAction =
   | { kind: 'earn'; points: number }
@@ -30,26 +42,150 @@ type PendingAction =
   | { kind: 'creditTopUp'; amount: number }
   | { kind: 'creditUse'; kioskVariantId: string; productName: string; variantName: string; quantity: number }
 
+// How many euro one click of the credit top-up stepper adds/removes — also
+// the smallest amount of credit this club sells, per explicit product
+// direction (see CLAUDE.md's "Digitálna pokladňa" note).
+const CREDIT_TOP_UP_STEP = 5
+
+// A failed-precondition error from addLoyaltyPoints/redeemLoyaltyPoints/
+// drawCreditVoucherAsStaff (functions/src/loyalty.ts) that's specifically
+// about an insufficient balance carries {balance, needed} as its `details`
+// — every other failure (misconfiguration, a bad customer number, a
+// network error) doesn't, so this is how the insufficient-balance screen
+// is told apart from a generic error.
+interface InsufficientBalanceInfo {
+  unit: 'points' | 'credit'
+  balance: number
+  needed: number
+}
+
+function getInsufficientDetails(err: unknown): { balance: number; needed: number } | null {
+  if (!(err instanceof FirebaseError)) return null
+  const details = (err as FirebaseError & { details?: unknown }).details
+  if (
+    details &&
+    typeof details === 'object' &&
+    typeof (details as { balance?: unknown }).balance === 'number' &&
+    typeof (details as { needed?: unknown }).needed === 'number'
+  ) {
+    return { balance: (details as { balance: number }).balance, needed: (details as { needed: number }).needed }
+  }
+  return null
+}
+
+function MenuTile({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex flex-col items-center justify-center gap-2.5 rounded-2xl bg-background-card border border-border p-6 hover:border-primary transition-colors"
+    >
+      <div className="h-12 w-12 rounded-2xl bg-background-dark flex items-center justify-center text-primary">{icon}</div>
+      <p className="font-extrabold text-center text-sm">{label}</p>
+    </button>
+  )
+}
+
+function BackLink({ onClick, label }: { onClick: () => void; label: string }) {
+  return (
+    <button type="button" onClick={onClick} className="flex items-center gap-1.5 text-text-muted text-sm">
+      <ChevronLeft className="h-4 w-4" /> {label}
+    </button>
+  )
+}
+
+function ModeButton({ onClick, title, hint }: { onClick: () => void; title: string; hint: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="w-full text-left rounded-lg border-2 border-border bg-background-dark px-4 py-3.5 hover:border-primary transition-colors"
+    >
+      <p className="text-white font-bold text-sm">{title}</p>
+      <p className="text-text-muted text-xs mt-0.5">{hint}</p>
+    </button>
+  )
+}
+
+// The −/count/+ stepper every amount-entry screen in the cash register
+// uses, so the cashier never types a number by hand — see CLAUDE.md's
+// "Digitálna pokladňa" note for why.
+function Stepper({
+  value,
+  displayValue,
+  onDec,
+  onInc,
+  label,
+  decLabel,
+  incLabel
+}: {
+  value: number
+  displayValue?: string
+  onDec: () => void
+  onInc: () => void
+  label: string
+  decLabel: string
+  incLabel: string
+}) {
+  return (
+    <div className="flex items-center justify-center gap-6 py-2">
+      <button
+        type="button"
+        aria-label={decLabel}
+        onClick={onDec}
+        className="h-14 w-14 min-w-[56px] rounded-full border-2 border-border flex items-center justify-center text-white text-2xl font-semibold hover:border-primary transition-colors"
+      >
+        −
+      </button>
+      <div className="flex flex-col items-center min-w-[100px]">
+        <span className="text-5xl font-extrabold text-primary tabular-nums leading-none">{displayValue ?? value}</span>
+        <span className="text-xs text-text-muted mt-1 tracking-wide">{label}</span>
+      </div>
+      <button
+        type="button"
+        aria-label={incLabel}
+        onClick={onInc}
+        className="h-14 w-14 min-w-[56px] rounded-full bg-primary text-primary-foreground flex items-center justify-center text-2xl font-semibold"
+      >
+        +
+      </button>
+    </div>
+  )
+}
+
 /**
  * "Digitálna pokladňa" — the staff-operated, kiosk-styled cash register for
  * in-person loyalty actions, scanning the customer's QR LAST (not first,
  * unlike the old AdminLoyaltyPage.tsx flow this replaces): the cashier
- * picks a function and fills in its amount/count first, then the customer
- * presents their QR to actually commit it. Every balance change still goes
- * through the same Admin-SDK callables (lib/loyalty.ts) AdminLoyaltyPage.tsx
- * used to call directly — this page only decides WHAT to call and with
- * what amount, computed from the two configs set on that page
+ * picks a function and fills in its amount/count first (always via a
+ * −/count/+ stepper, never a typed number), then the customer presents
+ * their QR to actually commit it. Every balance change still goes through
+ * the same Admin-SDK callables (lib/loyalty.ts) AdminLoyaltyPage.tsx used
+ * to call directly — this page only decides WHAT to call and with what
+ * amount, computed from the two configs set on that page
  * (earnPointsPerTicket / redemptionFixed / redemptionPercentTiers).
  *
  * Three top-level functions:
- * - "Pripísať body za vstupenky" — cashier enters a ticket COUNT (a cash
- *   sale); points = count × club.loyalty.arena.earnPointsPerTicket.
- * - "Uplatniť body pre zľavu" — the customer tells the cashier which
- *   configured discount they want (fixed exchange or a percent tier); the
- *   club must have that mode configured for it to be offered here.
- * - "Kredit" — Pripísať kredit (plain top-up) or Použiť kredit (draws a
- *   real entrance voucher from the customer's credit, same mechanism as
- *   /moj-ucet's own "Vybrať z kreditu", via drawCreditVoucherAsStaff).
+ * - "Pripísať body za vstupenky" — the stepper counts TICKETS sold, not
+ *   points directly (one + click = one ticket); points = tickets ×
+ *   club.loyalty.arena.earnPointsPerTicket, shown live underneath.
+ * - "Uplatniť zľavu alebo body" — a mode picker (percent tier vs. fixed
+ *   exchange) that navigates straight into that mode's own ticket-count
+ *   stepper screen, rather than one form with a mode <select> — matches
+ *   how "Pripísať body" already works, per explicit product direction.
+ * - "Kredit" — Pripísať kredit (a stepper incrementing by
+ *   CREDIT_TOP_UP_STEP €, the smallest amount sellable) or Použiť kredit
+ *   (a selectable list of real ticket types — not a dropdown — plus a
+ *   quantity stepper; draws a real entrance voucher from the customer's
+ *   credit via drawCreditVoucherAsStaff, same mechanism as /moj-ucet's
+ *   own "Vybrať z kreditu").
+ *
+ * A failed-precondition "not enough points/credit" error shows a
+ * dedicated red screen with the customer's real balance and what was
+ * needed — dismissed only by an explicit OK tap, never automatically.
+ * Every other successful action instead returns to the menu on its own a
+ * couple of seconds after showing its result, ready for the next
+ * customer, with a manual button to skip the wait.
  *
  * Gated the same as every other ice-rink-staff tool — assistant/owner/
  * superadmin.
@@ -60,6 +196,7 @@ export default function DigitalCashRegisterPage() {
   const { club } = useClubData()
   const videoRef = useRef<HTMLVideoElement>(null)
   const scannerRef = useRef<QrScanner | null>(null)
+  const autoReturnTimeoutRef = useRef<number | null>(null)
 
   const canManage = staff?.role === 'assistant' || staff?.role === 'owner' || staff?.role === 'superadmin'
 
@@ -67,14 +204,14 @@ export default function DigitalCashRegisterPage() {
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
   const [returnStep, setReturnStep] = useState<Step>('menu')
 
-  const [ticketCount, setTicketCount] = useState('1')
-  const [redeemMode, setRedeemMode] = useState<'fixed' | 'percent'>('fixed')
-  const [redeemUnits, setRedeemUnits] = useState('1')
+  const [ticketCount, setTicketCount] = useState(0)
+  const [redeemFixedTickets, setRedeemFixedTickets] = useState(0)
+  const [redeemPercentTickets, setRedeemPercentTickets] = useState(0)
   const [selectedTierPercent, setSelectedTierPercent] = useState('')
-  const [creditAmount, setCreditAmount] = useState('')
+  const [creditAmount, setCreditAmount] = useState(0)
   const [variants, setVariants] = useState<FlatVariant[]>([])
   const [selectedVariantKey, setSelectedVariantKey] = useState('')
-  const [creditQuantity, setCreditQuantity] = useState('1')
+  const [creditQuantity, setCreditQuantity] = useState(1)
 
   const [customerNumber, setCustomerNumber] = useState('')
   const [manualNumber, setManualNumber] = useState('')
@@ -82,6 +219,7 @@ export default function DigitalCashRegisterPage() {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<string | null>(null)
+  const [insufficient, setInsufficient] = useState<InsufficientBalanceInfo | null>(null)
 
   const earnPointsPerTicket = club?.loyalty?.arena?.earnPointsPerTicket
   const redemptionFixed = club?.loyalty?.arena?.redemptionFixed
@@ -100,7 +238,6 @@ export default function DigitalCashRegisterPage() {
     if (redemptionPercentTiers.length > 0 && !selectedTierPercent) {
       setSelectedTierPercent(redemptionPercentTiers[0].percent.toString())
     }
-    if (!redemptionFixed && redemptionPercentTiers.length > 0) setRedeemMode('percent')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [club])
 
@@ -122,6 +259,12 @@ export default function DigitalCashRegisterPage() {
     }
   }, [step, canManage])
 
+  useEffect(() => {
+    return () => {
+      if (autoReturnTimeoutRef.current) window.clearTimeout(autoReturnTimeoutRef.current)
+    }
+  }, [])
+
   if (!canManage) {
     return (
       <div className="content-container py-12 max-w-md mx-auto text-center space-y-4">
@@ -136,18 +279,34 @@ export default function DigitalCashRegisterPage() {
   const selectedVariant = variants.find((v) => v.key === selectedVariantKey)?.variant
   const selectedTier = redemptionPercentTiers.find((tr) => tr.percent.toString() === selectedTierPercent)
 
+  const ticketWord = (n: number) => {
+    if (n === 1) return t('cashRegister.ticketWordOne')
+    if (n >= 2 && n <= 4) return t('cashRegister.ticketWordFew')
+    return t('cashRegister.ticketWordMany')
+  }
+
+  const clearAutoReturn = () => {
+    if (autoReturnTimeoutRef.current) {
+      window.clearTimeout(autoReturnTimeoutRef.current)
+      autoReturnTimeoutRef.current = null
+    }
+  }
+
   const resetAll = () => {
+    clearAutoReturn()
     setStep('menu')
     setPendingAction(null)
-    setTicketCount('1')
-    setRedeemUnits('1')
-    setCreditAmount('')
-    setCreditQuantity('1')
+    setTicketCount(0)
+    setRedeemFixedTickets(0)
+    setRedeemPercentTickets(0)
+    setCreditAmount(0)
+    setCreditQuantity(1)
     setCustomerNumber('')
     setManualNumber('')
     setCameraError(false)
     setError(null)
     setResult(null)
+    setInsufficient(null)
   }
 
   const goToScan = (action: PendingAction, from: Step) => {
@@ -185,39 +344,27 @@ export default function DigitalCashRegisterPage() {
         setResult(t('cashRegister.creditUseResult', { count: voucherIds.length }))
       }
       setStep('result')
+      clearAutoReturn()
+      autoReturnTimeoutRef.current = window.setTimeout(resetAll, 2500)
     } catch (err) {
       console.error('Cash register action failed:', err)
-      setError(err instanceof Error ? err.message : t('cashRegister.actionError'))
+      const unit: 'points' | 'credit' | null =
+        pendingAction.kind === 'redeem' ? 'points' : pendingAction.kind === 'creditUse' ? 'credit' : null
+      const details = unit ? getInsufficientDetails(err) : null
+      if (unit && details) {
+        setInsufficient({ unit, balance: details.balance, needed: details.needed })
+        setStep('insufficient')
+      } else {
+        setError(err instanceof Error ? err.message : t('cashRegister.actionError'))
+      }
     } finally {
       setSubmitting(false)
     }
   }
 
-  const parsedTicketCount = Number(ticketCount)
-  const earnPreviewPoints =
-    earnPointsPerTicket && Number.isInteger(parsedTicketCount) && parsedTicketCount > 0 ? parsedTicketCount * earnPointsPerTicket : 0
-
-  const parsedRedeemUnits = Number(redeemUnits)
-  const redeemPreviewPoints =
-    redeemMode === 'fixed'
-      ? redemptionFixed && Number.isInteger(parsedRedeemUnits) && parsedRedeemUnits > 0
-        ? parsedRedeemUnits * redemptionFixed.pointsPerTicket
-        : 0
-      : selectedTier?.points ?? 0
-
-  const parsedCreditAmount = Number(creditAmount)
-  const parsedCreditQuantity = Number(creditQuantity)
-
-  const MenuTile = ({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) => (
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex flex-col items-center justify-center gap-2.5 rounded-2xl bg-background-card border border-border p-6 hover:border-primary transition-colors"
-    >
-      <div className="h-12 w-12 rounded-2xl bg-background-dark flex items-center justify-center text-primary">{icon}</div>
-      <p className="font-extrabold text-center text-sm">{label}</p>
-    </button>
-  )
+  const earnPreviewPoints = earnPointsPerTicket && ticketCount > 0 ? ticketCount * earnPointsPerTicket : 0
+  const redeemFixedPreviewPoints = redemptionFixed && redeemFixedTickets > 0 ? redeemFixedTickets * redemptionFixed.pointsPerTicket : 0
+  const creditUseTotal = selectedVariant ? selectedVariant.price * creditQuantity : 0
 
   return (
     <div className="content-container py-12 max-w-md mx-auto space-y-6">
@@ -234,9 +381,7 @@ export default function DigitalCashRegisterPage() {
 
       {step === 'creditMenu' && (
         <div className="space-y-4">
-          <button type="button" onClick={() => setStep('menu')} className="flex items-center gap-1.5 text-text-muted text-sm">
-            <ChevronLeft className="h-4 w-4" /> {t('cashRegister.back')}
-          </button>
+          <BackLink onClick={() => setStep('menu')} label={t('cashRegister.back')} />
           <div className="grid grid-cols-2 gap-3">
             <MenuTile icon={<Wallet className="h-6 w-6" />} label={t('cashRegister.creditTopUp')} onClick={() => setStep('creditTopUpForm')} />
             <MenuTile icon={<Wallet className="h-6 w-6" />} label={t('cashRegister.creditUse')} onClick={() => setStep('creditUseForm')} />
@@ -247,25 +392,21 @@ export default function DigitalCashRegisterPage() {
       {step === 'earnForm' && (
         <Card className="arena-card">
           <CardContent className="py-5 space-y-4">
-            <button type="button" onClick={() => setStep('menu')} className="flex items-center gap-1.5 text-text-muted text-sm">
-              <ChevronLeft className="h-4 w-4" /> {t('cashRegister.back')}
-            </button>
+            <BackLink onClick={() => setStep('menu')} label={t('cashRegister.back')} />
             {!earnPointsPerTicket ? (
               <p className="text-status-danger text-sm">{t('cashRegister.earnNotConfigured')}</p>
             ) : (
               <>
-                <div>
-                  <Label htmlFor="ticketCount" className="text-white">{t('cashRegister.ticketCount')}</Label>
-                  <Input
-                    id="ticketCount"
-                    type="number"
-                    min="1"
-                    value={ticketCount}
-                    onChange={(e) => setTicketCount(e.target.value)}
-                    className="bg-background-dark border-border text-white"
-                  />
-                </div>
-                <p className="text-text-secondary text-sm">{t('cashRegister.earnPreview', { points: earnPreviewPoints })}</p>
+                <p className="text-text-secondary text-sm text-center">{t('cashRegister.ticketCount')}</p>
+                <Stepper
+                  value={ticketCount}
+                  onDec={() => setTicketCount((n) => Math.max(0, n - 1))}
+                  onInc={() => setTicketCount((n) => n + 1)}
+                  label={ticketWord(ticketCount)}
+                  decLabel={t('cashRegister.decreaseTicket')}
+                  incLabel={t('cashRegister.increaseTicket')}
+                />
+                <p className="text-center text-primary font-bold text-sm">{t('cashRegister.earnPreview', { points: earnPreviewPoints })}</p>
                 <Button
                   type="button"
                   disabled={earnPreviewPoints <= 0}
@@ -282,69 +423,115 @@ export default function DigitalCashRegisterPage() {
 
       {step === 'redeemForm' && (
         <Card className="arena-card">
-          <CardContent className="py-5 space-y-4">
-            <button type="button" onClick={() => setStep('menu')} className="flex items-center gap-1.5 text-text-muted text-sm">
-              <ChevronLeft className="h-4 w-4" /> {t('cashRegister.back')}
-            </button>
+          <CardContent className="py-5 space-y-3">
+            <BackLink onClick={() => setStep('menu')} label={t('cashRegister.back')} />
             {!redemptionFixed && redemptionPercentTiers.length === 0 ? (
               <p className="text-status-danger text-sm">{t('cashRegister.redeemNotConfigured')}</p>
             ) : (
               <>
-                {redemptionFixed && redemptionPercentTiers.length > 0 && (
-                  <div>
-                    <Label htmlFor="redeemMode" className="text-white">{t('cashRegister.redeemMode')}</Label>
-                    <select
-                      id="redeemMode"
-                      value={redeemMode}
-                      onChange={(e) => setRedeemMode(e.target.value as 'fixed' | 'percent')}
-                      className="w-full bg-background-dark border border-border text-white rounded-md px-3 py-2"
-                    >
-                      <option value="fixed">{t('cashRegister.redeemModeFixed', { points: redemptionFixed.pointsPerTicket })}</option>
-                      <option value="percent">{t('cashRegister.redeemModePercent')}</option>
-                    </select>
-                  </div>
+                <p className="text-text-secondary text-sm">{t('cashRegister.redeemHint')}</p>
+                {redemptionPercentTiers.length > 0 && (
+                  <ModeButton
+                    onClick={() => setStep('redeemPercentForm')}
+                    title={t('cashRegister.redeemModePercent')}
+                    hint={t('cashRegister.redeemModePercentHint')}
+                  />
                 )}
-                {redeemMode === 'fixed' && redemptionFixed && (
-                  <div>
-                    <Label htmlFor="redeemUnits" className="text-white">{t('cashRegister.redeemUnitsLabel')}</Label>
-                    <Input
-                      id="redeemUnits"
-                      type="number"
-                      min="1"
-                      value={redeemUnits}
-                      onChange={(e) => setRedeemUnits(e.target.value)}
-                      className="bg-background-dark border-border text-white"
-                    />
-                  </div>
+                {redemptionFixed && (
+                  <ModeButton
+                    onClick={() => setStep('redeemFixedForm')}
+                    title={t('cashRegister.redeemModeFixed', { points: redemptionFixed.pointsPerTicket })}
+                    hint={t('cashRegister.redeemModeFixedHint')}
+                  />
                 )}
-                {redeemMode === 'percent' && redemptionPercentTiers.length > 0 && (
-                  <div>
-                    <Label htmlFor="tierPercent" className="text-white">{t('cashRegister.selectTier')}</Label>
-                    <select
-                      id="tierPercent"
-                      value={selectedTierPercent}
-                      onChange={(e) => setSelectedTierPercent(e.target.value)}
-                      className="w-full bg-background-dark border border-border text-white rounded-md px-3 py-2"
-                    >
-                      {redemptionPercentTiers.map((tr) => (
-                        <option key={tr.percent} value={tr.percent}>
-                          {t('cashRegister.tierOption', { percent: tr.percent, points: tr.points })}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                <p className="text-text-secondary text-sm">{t('cashRegister.redeemPreview', { points: redeemPreviewPoints })}</p>
-                <Button
-                  type="button"
-                  disabled={redeemPreviewPoints <= 0}
-                  onClick={() => goToScan({ kind: 'redeem', points: redeemPreviewPoints }, 'redeemForm')}
-                  className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
-                >
-                  {t('cashRegister.continueButton')}
-                </Button>
               </>
             )}
+          </CardContent>
+        </Card>
+      )}
+
+      {step === 'redeemPercentForm' && (
+        <Card className="arena-card">
+          <CardContent className="py-5 space-y-4">
+            <BackLink onClick={() => setStep('redeemForm')} label={t('cashRegister.back')} />
+            <div>
+              <h2 className="text-white font-bold text-base">{t('cashRegister.redeemModePercent')}</h2>
+              <p className="text-text-secondary text-sm mt-1">{t('cashRegister.redeemPercentHint')}</p>
+            </div>
+            <div>
+              <Label className="text-white">{t('cashRegister.selectTier')}</Label>
+              <div className="flex flex-wrap gap-2 mt-1.5">
+                {redemptionPercentTiers.map((tr) => {
+                  const active = selectedTierPercent === tr.percent.toString()
+                  return (
+                    <button
+                      key={tr.percent}
+                      type="button"
+                      onClick={() => setSelectedTierPercent(tr.percent.toString())}
+                      className={`px-3.5 py-2 rounded-full text-xs font-bold border-2 transition-colors ${
+                        active ? 'bg-primary text-primary-foreground border-primary' : 'bg-background-dark text-white border-border'
+                      }`}
+                    >
+                      {t('cashRegister.tierOption', { percent: tr.percent, points: tr.points })}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+            <div className="h-px bg-border" />
+            <p className="text-text-secondary text-sm text-center">{t('cashRegister.redeemTicketCountLabel')}</p>
+            <Stepper
+              value={redeemPercentTickets}
+              onDec={() => setRedeemPercentTickets((n) => Math.max(0, n - 1))}
+              onInc={() => setRedeemPercentTickets((n) => n + 1)}
+              label={ticketWord(redeemPercentTickets)}
+              decLabel={t('cashRegister.decreaseTicket')}
+              incLabel={t('cashRegister.increaseTicket')}
+            />
+            <div className="flex items-center justify-between bg-background-dark rounded-md px-3.5 py-2.5">
+              <span className="text-text-secondary text-sm">{t('cashRegister.redeemPercentDeductLabel')}</span>
+              <span className="text-primary font-extrabold text-lg">
+                {selectedTier ? `${selectedTier.points} ${t('cashRegister.insufficientPointsUnit')}` : t('cashRegister.selectTierPlaceholder')}
+              </span>
+            </div>
+            <Button
+              type="button"
+              disabled={!selectedTier || redeemPercentTickets <= 0}
+              onClick={() => selectedTier && goToScan({ kind: 'redeem', points: selectedTier.points }, 'redeemPercentForm')}
+              className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+            >
+              {t('cashRegister.continueButton')}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {step === 'redeemFixedForm' && redemptionFixed && (
+        <Card className="arena-card">
+          <CardContent className="py-5 space-y-4">
+            <BackLink onClick={() => setStep('redeemForm')} label={t('cashRegister.back')} />
+            <div>
+              <h2 className="text-white font-bold text-base">{t('cashRegister.redeemModeFixed', { points: redemptionFixed.pointsPerTicket })}</h2>
+              <p className="text-text-secondary text-sm mt-1">{t('cashRegister.redeemFixedHint')}</p>
+            </div>
+            <p className="text-text-secondary text-sm text-center">{t('cashRegister.redeemFixedTicketLabel')}</p>
+            <Stepper
+              value={redeemFixedTickets}
+              onDec={() => setRedeemFixedTickets((n) => Math.max(0, n - 1))}
+              onInc={() => setRedeemFixedTickets((n) => n + 1)}
+              label={ticketWord(redeemFixedTickets)}
+              decLabel={t('cashRegister.decreaseTicket')}
+              incLabel={t('cashRegister.increaseTicket')}
+            />
+            <p className="text-center text-primary font-bold text-sm">{t('cashRegister.redeemPreview', { points: redeemFixedPreviewPoints })}</p>
+            <Button
+              type="button"
+              disabled={redeemFixedPreviewPoints <= 0}
+              onClick={() => goToScan({ kind: 'redeem', points: redeemFixedPreviewPoints }, 'redeemFixedForm')}
+              className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+            >
+              {t('cashRegister.continueButton')}
+            </Button>
           </CardContent>
         </Card>
       )}
@@ -352,25 +539,21 @@ export default function DigitalCashRegisterPage() {
       {step === 'creditTopUpForm' && (
         <Card className="arena-card">
           <CardContent className="py-5 space-y-4">
-            <button type="button" onClick={() => setStep('creditMenu')} className="flex items-center gap-1.5 text-text-muted text-sm">
-              <ChevronLeft className="h-4 w-4" /> {t('cashRegister.back')}
-            </button>
-            <div>
-              <Label htmlFor="creditAmount" className="text-white">{t('cashRegister.creditAmountLabel')}</Label>
-              <Input
-                id="creditAmount"
-                type="number"
-                min="0.01"
-                step="0.01"
-                value={creditAmount}
-                onChange={(e) => setCreditAmount(e.target.value)}
-                className="bg-background-dark border-border text-white"
-              />
-            </div>
+            <BackLink onClick={() => setStep('creditMenu')} label={t('cashRegister.back')} />
+            <p className="text-text-secondary text-sm">{t('cashRegister.creditTopUpHint', { step: CREDIT_TOP_UP_STEP })}</p>
+            <Stepper
+              value={creditAmount}
+              displayValue={`${creditAmount} €`}
+              onDec={() => setCreditAmount((n) => Math.max(0, n - CREDIT_TOP_UP_STEP))}
+              onInc={() => setCreditAmount((n) => n + CREDIT_TOP_UP_STEP)}
+              label={t('cashRegister.creditLabelBelow')}
+              decLabel={t('cashRegister.decreaseCredit')}
+              incLabel={t('cashRegister.increaseCredit')}
+            />
             <Button
               type="button"
-              disabled={!Number.isFinite(parsedCreditAmount) || parsedCreditAmount <= 0}
-              onClick={() => goToScan({ kind: 'creditTopUp', amount: parsedCreditAmount }, 'creditTopUpForm')}
+              disabled={creditAmount <= 0}
+              onClick={() => goToScan({ kind: 'creditTopUp', amount: creditAmount }, 'creditTopUpForm')}
               className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
             >
               {t('cashRegister.continueButton')}
@@ -382,43 +565,68 @@ export default function DigitalCashRegisterPage() {
       {step === 'creditUseForm' && (
         <Card className="arena-card">
           <CardContent className="py-5 space-y-4">
-            <button type="button" onClick={() => setStep('creditMenu')} className="flex items-center gap-1.5 text-text-muted text-sm">
-              <ChevronLeft className="h-4 w-4" /> {t('cashRegister.back')}
-            </button>
+            <BackLink onClick={() => setStep('creditMenu')} label={t('cashRegister.back')} />
             {variants.length === 0 ? (
               <p className="text-status-danger text-sm">{t('cashRegister.noProducts')}</p>
             ) : (
               <>
                 <div>
-                  <Label htmlFor="creditVariant" className="text-white">{t('cashRegister.creditUseVariant')}</Label>
-                  <select
-                    id="creditVariant"
-                    value={selectedVariantKey}
-                    onChange={(e) => setSelectedVariantKey(e.target.value)}
-                    className="w-full bg-background-dark border border-border text-white rounded-md px-3 py-2"
-                  >
-                    {variants.map((v) => (
-                      <option key={v.key} value={v.key}>
-                        {v.productName} — {v.variant.name} ({v.variant.price.toFixed(2)} €)
-                      </option>
-                    ))}
-                  </select>
+                  <Label className="text-white">{t('cashRegister.creditUseVariant')}</Label>
+                  <p className="text-text-secondary text-xs mt-0.5 mb-2">{t('cashRegister.creditUseHint')}</p>
+                  <div className="space-y-2">
+                    {variants.map((v) => {
+                      const active = v.key === selectedVariantKey
+                      return (
+                        <button
+                          key={v.key}
+                          type="button"
+                          onClick={() => setSelectedVariantKey(v.key)}
+                          className={`w-full flex items-center gap-3 text-left rounded-md border-2 px-3.5 py-3 transition-colors ${
+                            active ? 'border-primary bg-primary/10' : 'border-border bg-background-dark'
+                          }`}
+                        >
+                          <span
+                            className={`h-5 w-5 min-w-[20px] rounded-full border-2 ${active ? 'border-primary bg-primary' : 'border-border'}`}
+                          />
+                          <span className="flex-1 text-white font-semibold text-sm">
+                            {v.productName} — {v.variant.name}
+                          </span>
+                          <span className="text-primary font-bold text-sm tabular-nums">{v.variant.price.toFixed(2)} €</span>
+                        </button>
+                      )
+                    })}
+                  </div>
                 </div>
-                <div>
-                  <Label htmlFor="creditQuantity" className="text-white">{t('cashRegister.quantity')}</Label>
-                  <Input
-                    id="creditQuantity"
-                    type="number"
-                    min="1"
-                    max="20"
-                    value={creditQuantity}
-                    onChange={(e) => setCreditQuantity(e.target.value)}
-                    className="bg-background-dark border-border text-white"
-                  />
+                <div className="h-px bg-border" />
+                <div className="flex items-center justify-between">
+                  <span className="text-text-secondary text-sm">{t('cashRegister.quantity')}</span>
+                  <div className="flex items-center gap-4">
+                    <button
+                      type="button"
+                      aria-label={t('cashRegister.decreaseQuantity')}
+                      onClick={() => setCreditQuantity((n) => Math.max(1, n - 1))}
+                      className="h-10 w-10 rounded-full border-2 border-border flex items-center justify-center text-lg font-semibold text-white"
+                    >
+                      −
+                    </button>
+                    <span className="text-xl font-extrabold text-white tabular-nums min-w-[24px] text-center">{creditQuantity}</span>
+                    <button
+                      type="button"
+                      aria-label={t('cashRegister.increaseQuantity')}
+                      onClick={() => setCreditQuantity((n) => n + 1)}
+                      className="h-10 w-10 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-lg font-semibold"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between bg-background-dark rounded-md px-3.5 py-2.5">
+                  <span className="text-text-secondary text-sm">{t('cashRegister.creditUseTotalLabel')}</span>
+                  <span className="text-primary font-extrabold text-lg tabular-nums">{creditUseTotal.toFixed(2)} €</span>
                 </div>
                 <Button
                   type="button"
-                  disabled={!selectedVariant || !Number.isInteger(parsedCreditQuantity) || parsedCreditQuantity < 1}
+                  disabled={!selectedVariant || creditQuantity < 1}
                   onClick={() =>
                     selectedVariant &&
                     goToScan(
@@ -427,7 +635,7 @@ export default function DigitalCashRegisterPage() {
                         kioskVariantId: selectedVariant.id,
                         productName: variants.find((v) => v.key === selectedVariantKey)?.productName ?? '',
                         variantName: selectedVariant.name,
-                        quantity: parsedCreditQuantity
+                        quantity: creditQuantity
                       },
                       'creditUseForm'
                     )
@@ -445,9 +653,7 @@ export default function DigitalCashRegisterPage() {
       {step === 'scan' && pendingAction && (
         <Card className="arena-card">
           <CardContent className="py-5 space-y-4">
-            <button type="button" onClick={() => setStep(returnStep)} className="flex items-center gap-1.5 text-text-muted text-sm">
-              <ChevronLeft className="h-4 w-4" /> {t('cashRegister.back')}
-            </button>
+            <BackLink onClick={() => setStep(returnStep)} label={t('cashRegister.back')} />
             <p className="text-white font-medium text-sm">
               {pendingAction.kind === 'earn' && t('cashRegister.confirmSummaryEarn', { points: pendingAction.points })}
               {pendingAction.kind === 'redeem' && t('cashRegister.confirmSummaryRedeem', { points: pendingAction.points })}
@@ -494,11 +700,44 @@ export default function DigitalCashRegisterPage() {
         </Card>
       )}
 
+      {step === 'insufficient' && insufficient && (
+        <Card className="arena-card border-status-danger">
+          <CardContent className="py-6 space-y-4 text-center">
+            <div className="mx-auto h-16 w-16 rounded-full bg-status-danger/15 flex items-center justify-center">
+              <AlertCircle className="h-8 w-8 text-status-danger" />
+            </div>
+            <h2 className="text-status-danger font-bold text-lg">{t('cashRegister.insufficientTitle')}</h2>
+            <p className="text-text-secondary text-sm">
+              {insufficient.unit === 'points' ? t('cashRegister.insufficientPointsMessage') : t('cashRegister.insufficientCreditMessage')}
+            </p>
+            <p className="text-sm text-text-secondary">
+              {t('cashRegister.insufficientBalanceLine', {
+                balance:
+                  insufficient.unit === 'points'
+                    ? `${insufficient.balance} ${t('cashRegister.insufficientPointsUnit')}`
+                    : `${insufficient.balance.toFixed(2)} ${t('cashRegister.insufficientCreditUnit')}`
+              })}
+              <br />
+              {t('cashRegister.insufficientNeededLine', {
+                needed:
+                  insufficient.unit === 'points'
+                    ? `${insufficient.needed} ${t('cashRegister.insufficientPointsUnit')}`
+                    : `${insufficient.needed.toFixed(2)} ${t('cashRegister.insufficientCreditUnit')}`
+              })}
+            </p>
+            <Button type="button" onClick={resetAll} className="w-full bg-status-danger hover:bg-status-danger/90 text-white">
+              OK
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
       {step === 'result' && (
         <Card className="arena-card">
-          <CardContent className="py-5 space-y-4 text-center">
+          <CardContent className="py-5 space-y-2 text-center">
             <p className="text-status-success font-medium">{result}</p>
-            <Button type="button" onClick={resetAll} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground">
+            <p className="text-text-muted text-xs">{t('cashRegister.resultAutoReturnHint')}</p>
+            <Button type="button" onClick={resetAll} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground mt-2">
               {t('cashRegister.newTransaction')}
             </Button>
           </CardContent>

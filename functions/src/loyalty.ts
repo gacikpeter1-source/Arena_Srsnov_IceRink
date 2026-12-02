@@ -121,7 +121,7 @@ function computeRedemption(
     const freeTicketCount = Math.min(redeemUnits, quantity);
     const pointsNeeded = freeTicketCount * cfg.pointsPerTicket;
     if (pointsNeeded > pointsAvailable) {
-      throw new HttpsError("failed-precondition", "Not enough points.");
+      throw new HttpsError("failed-precondition", "Not enough points.", { balance: pointsAvailable, needed: pointsNeeded });
     }
     const totalAmount = Math.round(unitPrice * (quantity - freeTicketCount) * 100) / 100;
     return { pointsNeeded, freeTicketCount, discountPercent: 0, totalAmount };
@@ -134,7 +134,7 @@ function computeRedemption(
     throw new HttpsError("failed-precondition", "This discount tier is not configured for this club.");
   }
   if (tier.points > pointsAvailable) {
-    throw new HttpsError("failed-precondition", "Not enough points.");
+    throw new HttpsError("failed-precondition", "Not enough points.", { balance: pointsAvailable, needed: tier.points });
   }
   const discountPercent = Math.min(100, tier.percent);
   const totalAmount = Math.round(baseTotal * (1 - discountPercent / 100) * 100) / 100;
@@ -455,7 +455,7 @@ export const redeemLoyaltyPoints = onCall(async (request) => {
     const snap = await tx.get(customerRef);
     const current = (snap.data()?.loyaltyPoints?.[domain] as number | undefined) ?? 0;
     if (current < amount) {
-      throw new HttpsError("failed-precondition", "Customer does not have enough points.");
+      throw new HttpsError("failed-precondition", "Customer does not have enough points.", { balance: current, needed: amount });
     }
     const updated = current - amount;
     tx.update(customerRef, { [`loyaltyPoints.${domain}`]: updated });
@@ -601,10 +601,13 @@ async function performCreditVoucherDraw(
     const currentCredit = (snap.data()?.credit as number | undefined) ?? 0;
     const currentPoints = (snap.data()?.loyaltyPoints?.arena as number | undefined) ?? 0;
     if (currentCredit < redemption.totalAmount) {
-      throw new HttpsError("failed-precondition", "Not enough credit for this many tickets.");
+      throw new HttpsError("failed-precondition", "Not enough credit for this many tickets.", {
+        balance: currentCredit,
+        needed: redemption.totalAmount
+      });
     }
     if (redemption.pointsNeeded > currentPoints) {
-      throw new HttpsError("failed-precondition", "Not enough points.");
+      throw new HttpsError("failed-precondition", "Not enough points.", { balance: currentPoints, needed: redemption.pointsNeeded });
     }
     const updatedCredit = currentCredit - redemption.totalAmount;
     tx.update(customerRef, {
