@@ -67,25 +67,26 @@ export default function RinkScheduleEditModal({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Only ever offered for a recurring entry (see the checkbox's own JSX) —
-  // when checked, the name change is propagated to every live occurrence
-  // in the series via renameRinkScheduleEntrySeries, not just this one.
-  const [renameWholeSeries, setRenameWholeSeries] = useState(false)
+  // a single combined switch covering BOTH the name (renameRinkScheduleEntrySeries)
+  // and the room/awayRoom standing default (updateRinkScheduleEntryDefaultRoom),
+  // propagated to the whole series together, not just this one occurrence.
+  // These started as two separate checkboxes; per explicit feedback that
+  // read as needless extra clicking for what's really one mental action
+  // ("fix this course's info everywhere"), they're now one. Defaults to
+  // checked for a recurring entry: editing this form is, in the
+  // overwhelming common case, correcting the course's own standing
+  // name/room, not carving out a genuine one-off exception for this
+  // single day — see updateRinkScheduleEntryDefaultRoom's own doc comment
+  // for why the room half of this was missing entirely before.
+  const [applyToWholeSeries, setApplyToWholeSeries] = useState(Boolean(entry.seriesId))
   // Only ever offered when the rink/zone/time-of-day actually changed for
   // THIS occurrence while its own date stayed put (see canShiftSeriesTime
   // below) — when checked, that same rink/zone/startTime/durationMinutes
   // is applied to every other live occurrence too, via
-  // rescheduleRinkScheduleEntrySeriesTime.
+  // rescheduleRinkScheduleEntrySeriesTime. Kept as its own separate
+  // checkbox (unlike name/room above) since moving a time is a much
+  // rarer, more consequential action than correcting a name/room typo.
   const [moveWholeSeriesTime, setMoveWholeSeriesTime] = useState(false)
-  // Only ever offered for a recurring entry — when checked, the typed
-  // room/awayRoom also becomes the series' own standing default
-  // (updateRinkScheduleEntryDefaultRoom), not just this one occurrence's
-  // override. Defaults to checked: a staff member editing a recurring
-  // course's room is, in the overwhelming common case, setting up/fixing
-  // the standing locker room for the whole course, not carving out a
-  // genuine one-off exception for this single day — see
-  // updateRinkScheduleEntryDefaultRoom's own doc comment for why this was
-  // missing before.
-  const [applyRoomToWholeSeries, setApplyRoomToWholeSeries] = useState(Boolean(entry.seriesId))
 
   // Mirrors the exact "sameSlot" check rescheduleRinkScheduleEntry/
   // rescheduleRinkScheduleOccurrence (lib/rinkSchedule.ts) make themselves:
@@ -115,9 +116,8 @@ export default function RinkScheduleEditModal({
     setStartTime(occurrence.startTime)
     setDurationMinutes(occurrence.durationMinutes)
     setError(null)
-    setRenameWholeSeries(false)
+    setApplyToWholeSeries(Boolean(entry.seriesId))
     setMoveWholeSeriesTime(false)
-    setApplyRoomToWholeSeries(Boolean(entry.seriesId))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, occurrence.id])
 
@@ -171,17 +171,14 @@ export default function RinkScheduleEditModal({
           alert(t('rinkSchedule.seriesTimeShiftCancelFailed', { dates: shiftResult.cancelFailedDates.join(', ') }))
         }
       }
-      // Propagates just the new name to every other live occurrence in the
-      // series, after any time shift above — so it picks up whichever
-      // booking id each occurrence currently has (possibly just-recreated
-      // by the shift). This occurrence's own name gets written twice (once
-      // by apply(), once here), which is harmless — same value either way.
-      if (entry.seriesId && renameWholeSeries) {
+      // Propagates the new name AND the room/awayRoom standing default to
+      // the whole series, after any time shift above — so the name pass
+      // picks up whichever booking id each occurrence currently has
+      // (possibly just-recreated by the shift). This occurrence's own name
+      // gets written twice (once by apply(), once here), which is
+      // harmless — same value either way.
+      if (entry.seriesId && applyToWholeSeries) {
         await renameRinkScheduleEntrySeries(entry, fields.teamName)
-      }
-      // After apply()/the time shift above, so the series' own standing
-      // default reflects whatever was actually just typed/saved.
-      if (entry.seriesId && applyRoomToWholeSeries) {
         await updateRinkScheduleEntryDefaultRoom(entry.id, fields.room ?? '', fields.awayRoom ?? '')
       }
       onSaved()
@@ -236,12 +233,6 @@ export default function RinkScheduleEditModal({
             <div className="sm:col-span-2">
               <Label className="text-white">{t('rinkSchedule.teamName')}</Label>
               <Input value={teamName} onChange={(e) => setTeamName(e.target.value)} className="bg-background-dark border-border text-white" required />
-              {entry.seriesId && (
-                <label className="flex items-center gap-2 mt-2 text-sm text-text-secondary">
-                  <input type="checkbox" checked={renameWholeSeries} onChange={(e) => setRenameWholeSeries(e.target.checked)} />
-                  {t('rinkSchedule.renameWholeSeries')}
-                </label>
-              )}
             </div>
             <div>
               <Label className="text-white">{t('common.date')}</Label>
@@ -281,8 +272,8 @@ export default function RinkScheduleEditModal({
             {entry.seriesId && (
               <div className="sm:col-span-2">
                 <label className="flex items-center gap-2 text-sm text-text-secondary">
-                  <input type="checkbox" checked={applyRoomToWholeSeries} onChange={(e) => setApplyRoomToWholeSeries(e.target.checked)} />
-                  {t('rinkSchedule.applyRoomToWholeSeries')}
+                  <input type="checkbox" checked={applyToWholeSeries} onChange={(e) => setApplyToWholeSeries(e.target.checked)} />
+                  {t('rinkSchedule.applyToWholeSeries')}
                 </label>
               </div>
             )}

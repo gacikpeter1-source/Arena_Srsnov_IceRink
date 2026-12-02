@@ -2604,20 +2604,28 @@ a genuine one-off exception (per this section's own example) doesn't leak
 onto the rest of the series.
 
 Both needs are real and don't conflict, so `RinkScheduleEditModal.tsx`
-now offers both: a new "Nastaviť túto šatňu ako štandardnú pre celú
-sériu" checkbox, shown only for a `seriesId` entry (mirrors the existing
-`renameWholeSeries`/`moveWholeSeriesTime` checkboxes right next to it) —
-checked, it also calls a new `updateRinkScheduleEntryDefaultRoom`
-(`lib/rinkSchedule.ts`), which plainly sets `entry.room`/`awayRoom`
-(`deleteField()` when cleared). Defaults to **checked** whenever editing
-a recurring entry — setting up or correcting a standing course's locker
-room is the overwhelming common case a staff member reaches for this
-form to do; unchecking it is the escape hatch for a genuine single-day
-exception. Since the display-side lookup (`occurrenceRooms[id] ??
-entry.room`) is read live, checking this box doesn't just fix *future*
-occurrences — it immediately corrects every other *already-existing*
-occurrence in the window that has no override of its own too, with no
-migration needed.
+now covers both via one combined "Použiť názov aj šatňu pre celú sériu"
+checkbox (`applyToWholeSeries`), shown only for a `seriesId` entry —
+checked, it calls both the pre-existing `renameRinkScheduleEntrySeries`
+AND a new `updateRinkScheduleEntryDefaultRoom` (`lib/rinkSchedule.ts`,
+which plainly sets `entry.room`/`awayRoom`, `deleteField()` when
+cleared). This started as two separate checkboxes (one per field); per
+explicit feedback that reusing a recurring course's info across a whole
+series is one mental action, not two things to separately remember to
+tick, they were merged into one. Defaults to **checked** whenever
+editing a recurring entry — correcting a standing course's own
+name/room is the overwhelming common case a staff member reaches for
+this form to do; unchecking it is the escape hatch for a genuine
+single-day exception (a one-off name/room for just this date). Since
+the display-side lookup (`occurrenceRooms[id] ?? entry.room`) is read
+live, checking this box doesn't just fix *future* occurrences — it
+immediately corrects every other *already-existing* occurrence in the
+window that has no override of its own too, with no migration needed.
+`moveWholeSeriesTime` (date/time) stayed its own separate checkbox,
+unmerged — moving a time is a much rarer, more consequential action
+than correcting a name/room typo, with its own distinct precondition
+(`canShiftSeriesTime`, only shown when the occurrence's rink/zone/time
+actually changed).
 
 **Cancelling one occurrence** (`handleCancelOccurrence` in
 `RinkSchedulePage.tsx`, a direct `cancelBooking` call — the same "staff
