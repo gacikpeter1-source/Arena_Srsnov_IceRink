@@ -5015,7 +5015,83 @@ rather than erroring. The credit path has no equivalent gap (it's one
 atomic transaction, start to finish), so this is scoped to the card path
 only.
 
-## First task
+### "Digitálna pokladňa" — the staff-operated cash register, QR scanned LAST
+
+`AdminLoyaltyPage.tsx` originally mixed two different concerns on one
+page: owner-only redemption config, AND an any-staff "scan QR first, then
+type an amount" tool for every balance action. A club asked for the
+operational half to move to its own page styled like the entrance kiosk
+— big tappable tiles — and, more importantly, to invert the order: the
+cashier picks a function and fills in its amount/count FIRST, and only
+asks the customer to present their QR code at the very end, to actually
+commit it. This matches how a real till works (ring up the sale, then
+take payment/ID) better than "who are you" before "what are we doing."
+
+**Split, not duplicated.** `AdminLoyaltyPage.tsx` is now config-only
+(owner/superadmin) — it still sets `redemptionFixed`/
+`redemptionPercentTiers` (Fáza 3B) and a new `earnPointsPerTicket` (below)
+but no longer scans anything or calls a balance-changing callable itself.
+`DigitalCashRegisterPage.tsx` (`/admin/pokladna`, assistant/owner/
+superadmin — same gate the old combined page used) is the new
+operational tool, linked from `HeaderMenu.tsx` right where "Odmeňovací
+systém" used to be; that link now points at the cash register, with
+"Odmeňovací systém" surfacing to owner/superadmin only, plus a plain link
+from the config page over to the cash register for discoverability.
+
+**Three functions, same underlying callables as before — only the
+calculation moved client-side.** All three still ultimately call the
+exact same Admin-SDK callables the old combined page already had
+(`addLoyaltyPoints`/`redeemLoyaltyPoints`/`topUpCredit`), which already
+trusted whatever raw `amount` staff typed in — so computing that amount
+from a club's configured rate instead of a free-typed number is not a new
+trust boundary, just a friendlier UI:
+- **"Pripísať body za vstupenky"** — the cashier types only a ticket
+  COUNT (no product/price picker — this is a cash sale, not a kiosk
+  purchase), multiplied by a new flat club-wide rate,
+  `LoyaltyDomainConfig.earnPointsPerTicket` (set on the config page's new
+  "Získavanie bodov" card). Deliberately NOT per-`KioskVariant` earning —
+  that's the separate, still-unbuilt online-kiosk-purchase earning piece
+  (Fáza 3A) — a flat rate fits a cashier who only ever types a headcount.
+  Disabled with an explanatory message if the rate isn't configured.
+- **"Uplatniť body pre zľavu"** — reuses the exact same two redemption
+  modes/config Fáza 3B already built for the customer's own self-checkout
+  (`redemptionFixed`/`redemptionPercentTiers`) rather than a free-typed
+  amount — the customer tells the cashier which discount they want (a
+  club must have that specific mode configured for it to be offered
+  here, same as self-checkout). Computes the points cost the same way
+  `MyAccountPage.tsx`'s own preview does, then calls `redeemLoyaltyPoints`
+  with that computed amount.
+- **"Kredit"** shows two sub-tiles: **"Pripísať kredit"** is a plain
+  `topUpCredit` top-up (cashier types a €amount); **"Použiť kredit"**
+  draws a REAL entrance voucher from the customer's credit — same
+  mechanism as `/moj-ucet`'s own "Vybrať z kreditu" (same catalog, same
+  PDF/e-mail), via a new staff-callable sibling, `drawCreditVoucherAsStaff`
+  (`functions/src/loyalty.ts`). Deliberately takes no redemption
+  parameters of its own — combining it with the separate "Uplatniť body"
+  action would conflate two actions into one step, so a cash-register
+  credit draw always pays the full price from credit.
+
+**`drawCreditVoucherAsStaff` shares its entire core with the customer's
+own `drawCreditVoucher`** via a new internal `performCreditVoucherDraw`
+helper — identical voucher/PDF/e-mail, identical transaction — the two
+onCalls only differ in how the target customer is resolved: `drawCreditVoucher`
+derives it from `request.auth.uid` (the signed-in customer IS the one
+whose balance changes), `drawCreditVoucherAsStaff` requires a staff caller
+(`requireStaffCaller`) and looks the customer up by a cashier-scanned
+`customerNumber` (`findCustomerByNumber`, the exact same lookup
+`addLoyaltyPoints`/`redeemLoyaltyPoints`/`topUpCredit` already use).
+
+**Flow, mechanically**: a `step` state machine (`menu` → one of the four
+leaf forms → `scan` → `result`) holds the computed action
+(`PendingAction`, a small discriminated union) while the cashier fills in
+its form; only on reaching `scan` does the camera (same `qr-scanner`
+setup `AdminLoyaltyPage.tsx` used to run unconditionally) actually start,
+mounted only for that one step rather than the whole page's lifetime. A
+manual `customerNumber` text field is kept as a fallback next to the
+camera, same as before. "Späť" from the scan step returns to whichever
+leaf form it came from (`returnStep`), so the cashier doesn't lose
+already-typed values just because the customer hasn't tapped their QR
+yet.
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 
 form patterns, email mechanism (provider/trigger/templates), Tailwind 

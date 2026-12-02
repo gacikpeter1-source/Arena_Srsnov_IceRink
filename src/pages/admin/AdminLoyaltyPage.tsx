@@ -1,56 +1,40 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import QrScanner from 'qr-scanner'
-import QrScannerWorkerPath from 'qr-scanner/qr-scanner-worker.min.js?url'
 import { useAuth } from '@/contexts/AuthContext'
 import { useClubData } from '@/hooks/useClubData'
-import { addLoyaltyPoints, redeemLoyaltyPoints, topUpCredit } from '@/lib/loyalty'
-import { updateArenaRedemptionConfig } from '@/lib/club'
+import { updateArenaEarnConfig, updateArenaRedemptionConfig } from '@/lib/club'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import BackButton from '@/components/BackButton'
 
-QrScanner.WORKER_PATH = QrScannerWorkerPath
-
-type Action = 'earn' | 'redeem' | 'credit'
-
 /**
- * "Odmeňovací systém" — the staff-side tool for the loyalty program
- * (Fáza 2): scan a customer's personal QR (which encodes their plain
- * `customerNumber`, not a URL — unlike every other QR in this app, see
- * Customer.customerNumber's own doc comment) or type the number by hand,
- * then pripísať/uplatniť body or nahrať kredit. Every balance change goes
- * through an Admin-SDK callable (lib/loyalty.ts) — this page never writes
- * to a customer doc directly.
+ * "Odmeňovací systém" — owner/superadmin-only CONFIGURATION for the
+ * loyalty program: how many points a cash ticket sale earns, and how
+ * points can be redeemed for a discount. This page no longer scans a
+ * customer's QR or applies any balance change itself — that operational,
+ * any-staff-member tool now lives at "Digitálna pokladňa"
+ * (DigitalCashRegisterPage.tsx, /admin/pokladna), which reads the two
+ * configs set here. Every balance change still goes through an Admin-SDK
+ * callable (lib/loyalty.ts) from that page — this one only ever writes
+ * the `clubs/{clubId}.loyalty.arena` config fields.
  *
  * Scoped to the `arena` domain only for this pass (the café's own version
- * waits on its MK-soft integration, see CLAUDE.md). Gated the same as
- * every other ice-rink-staff tool — assistant/owner/superadmin, not a
- * plain trainer with no ice-rink role.
+ * waits on its MK-soft integration, see CLAUDE.md).
  */
 export default function AdminLoyaltyPage() {
   const { t } = useTranslation()
   const { staff } = useAuth()
   const { club } = useClubData()
-  const videoRef = useRef<HTMLVideoElement>(null)
-  const scannerRef = useRef<QrScanner | null>(null)
 
-  const canManage = staff?.role === 'assistant' || staff?.role === 'owner' || staff?.role === 'superadmin'
-  // Club-level settings (how points get redeemed club-wide) are an
-  // owner/superadmin decision, same gate AdminClubSettingsPanel-style
-  // club fields already use elsewhere — a plain assistant can still
-  // scan/action balances above, just not change the redemption rules.
+  // Both configs on this page are an owner/superadmin decision, same gate
+  // AdminClubSettingsPanel-style club fields already use elsewhere.
   const canConfigureRedemption = staff?.role === 'owner' || staff?.role === 'superadmin'
 
-  const [customerNumber, setCustomerNumber] = useState('')
-  const [manualNumber, setManualNumber] = useState('')
-  const [cameraError, setCameraError] = useState(false)
-  const [amount, setAmount] = useState('')
-  const [submitting, setSubmitting] = useState<Action | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState<string | null>(null)
+  const [earnPointsPerTicket, setEarnPointsPerTicket] = useState('')
+  const [savingEarnConfig, setSavingEarnConfig] = useState(false)
+  const [earnConfigSaved, setEarnConfigSaved] = useState(false)
 
   const [pointsPerTicket, setPointsPerTicket] = useState('')
   // One row per discount tier the owner has configured — see
@@ -63,32 +47,13 @@ export default function AdminLoyaltyPage() {
   const [configSaved, setConfigSaved] = useState(false)
 
   useEffect(() => {
+    setEarnPointsPerTicket(club?.loyalty?.arena?.earnPointsPerTicket?.toString() ?? '')
     setPointsPerTicket(club?.loyalty?.arena?.redemptionFixed?.pointsPerTicket?.toString() ?? '')
     const tiers = club?.loyalty?.arena?.redemptionPercentTiers
     setTierRows(tiers && tiers.length > 0 ? tiers.map((t) => ({ percent: t.percent.toString(), points: t.points.toString() })) : [{ percent: '', points: '' }])
   }, [club])
 
-  useEffect(() => {
-    if (!canManage || !videoRef.current) return
-    const scanner = new QrScanner(
-      videoRef.current,
-      (r) => {
-        setCustomerNumber(r.data)
-        setError(null)
-        setSuccess(null)
-      },
-      { highlightScanRegion: true, highlightCodeOutline: true, maxScansPerSecond: 5 }
-    )
-    scannerRef.current = scanner
-    scanner.start().catch(() => setCameraError(true))
-    return () => {
-      scanner.stop()
-      scanner.destroy()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canManage])
-
-  if (!canManage) {
+  if (!canConfigureRedemption) {
     return (
       <div className="content-container py-12 max-w-md mx-auto text-center space-y-4">
         <BackButton fallback="/admin" />
@@ -98,35 +63,16 @@ export default function AdminLoyaltyPage() {
     )
   }
 
-  const activeNumber = customerNumber || manualNumber
-
-  const handleAction = async (action: Action) => {
+  const handleSaveEarnConfig = async () => {
     if (!club) return
-    const parsedAmount = Number(amount)
-    if (!activeNumber || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      setError(t('loyalty.fillAllFields'))
-      return
-    }
-    setError(null)
-    setSuccess(null)
-    setSubmitting(action)
+    const parsed = earnPointsPerTicket.trim() === '' ? null : Number(earnPointsPerTicket)
+    setSavingEarnConfig(true)
+    setEarnConfigSaved(false)
     try {
-      if (action === 'earn') {
-        const newBalance = await addLoyaltyPoints(club.id, activeNumber, parsedAmount, 'arena')
-        setSuccess(t('loyalty.pointsAdded', { amount: parsedAmount, balance: newBalance }))
-      } else if (action === 'redeem') {
-        const newBalance = await redeemLoyaltyPoints(club.id, activeNumber, parsedAmount, 'arena')
-        setSuccess(t('loyalty.pointsRedeemed', { amount: parsedAmount, balance: newBalance }))
-      } else {
-        const newBalance = await topUpCredit(club.id, activeNumber, parsedAmount)
-        setSuccess(t('loyalty.creditAdded', { amount: parsedAmount, balance: newBalance }))
-      }
-      setAmount('')
-    } catch (err) {
-      console.error('Loyalty action failed:', err)
-      setError(err instanceof Error ? err.message : t('loyalty.actionError'))
+      await updateArenaEarnConfig(club.id, parsed != null && parsed > 0 ? parsed : null)
+      setEarnConfigSaved(true)
     } finally {
-      setSubmitting(null)
+      setSavingEarnConfig(false)
     }
   }
 
@@ -162,139 +108,109 @@ export default function AdminLoyaltyPage() {
     <div className="content-container py-12 max-w-md mx-auto space-y-6">
       <BackButton fallback="/admin" />
       <h1 className="text-white text-xl font-bold">{t('loyalty.title')}</h1>
-
-      {canConfigureRedemption && (
-        <Card className="arena-card">
-          <CardHeader>
-            <CardTitle className="text-white">{t('loyalty.redemptionConfigTitle')}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-text-secondary text-sm">{t('loyalty.redemptionConfigHint')}</p>
-            {configSaved && <p className="text-status-success text-sm">{t('loyalty.redemptionConfigSaved')}</p>}
-            <div className="space-y-2 border-t border-border pt-3">
-              <p className="text-white text-sm font-medium">{t('loyalty.redemptionFixedTitle')}</p>
-              <div>
-                <Label htmlFor="pointsPerTicket" className="text-white">{t('loyalty.pointsPerTicket')}</Label>
-                <Input
-                  id="pointsPerTicket"
-                  type="number"
-                  min="1"
-                  value={pointsPerTicket}
-                  onChange={(e) => setPointsPerTicket(e.target.value)}
-                  className="bg-background-dark border-border text-white"
-                  placeholder={t('loyalty.notConfigured')}
-                />
-              </div>
-            </div>
-            <div className="space-y-2 border-t border-border pt-3">
-              <p className="text-white text-sm font-medium">{t('loyalty.redemptionPercentTitle')}</p>
-              {tierRows.map((row, i) => (
-                <div key={i} className="flex items-end gap-2">
-                  <div className="flex-1">
-                    <Label htmlFor={`tierPercent-${i}`} className="text-white text-xs">{t('loyalty.tierPercent')}</Label>
-                    <Input
-                      id={`tierPercent-${i}`}
-                      type="number"
-                      min="1"
-                      max="100"
-                      value={row.percent}
-                      onChange={(e) => updateTierRow(i, 'percent', e.target.value)}
-                      className="bg-background-dark border-border text-white"
-                      placeholder="10"
-                    />
-                  </div>
-                  <div className="flex-1">
-                    <Label htmlFor={`tierPoints-${i}`} className="text-white text-xs">{t('loyalty.tierPoints')}</Label>
-                    <Input
-                      id={`tierPoints-${i}`}
-                      type="number"
-                      min="1"
-                      value={row.points}
-                      onChange={(e) => updateTierRow(i, 'points', e.target.value)}
-                      className="bg-background-dark border-border text-white"
-                      placeholder="10"
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => removeTierRow(i)}
-                    disabled={tierRows.length === 1}
-                    className="shrink-0"
-                  >
-                    {t('common.delete')}
-                  </Button>
-                </div>
-              ))}
-              <Button type="button" variant="outline" onClick={addTierRow} className="w-full">
-                {t('loyalty.addTierRow')}
-              </Button>
-            </div>
-            <Button type="button" disabled={savingConfig} onClick={handleSaveConfig} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground">
-              {savingConfig ? t('common.saving') : t('common.save')}
-            </Button>
-          </CardContent>
-        </Card>
-      )}
+      <a href="/admin/pokladna" className="inline-block text-primary hover:text-primary-gold text-sm underline">
+        {t('loyalty.openCashRegister')}
+      </a>
 
       <Card className="arena-card">
         <CardHeader>
-          <CardTitle className="text-white">{t('loyalty.scanTitle')}</CardTitle>
+          <CardTitle className="text-white">{t('loyalty.earnConfigTitle')}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          {cameraError ? (
-            <p className="text-status-danger text-sm">{t('loyalty.cameraError')}</p>
-          ) : (
-            <div className="aspect-square w-full max-w-xs mx-auto overflow-hidden rounded-md bg-background-dark">
-              <video ref={videoRef} className="w-full h-full object-cover" muted playsInline />
-            </div>
-          )}
+          <p className="text-text-secondary text-sm">{t('loyalty.earnConfigHint')}</p>
+          {earnConfigSaved && <p className="text-status-success text-sm">{t('loyalty.earnConfigSaved')}</p>}
           <div>
-            <Label htmlFor="manualNumber" className="text-white">{t('loyalty.manualNumber')}</Label>
+            <Label htmlFor="earnPointsPerTicket" className="text-white">{t('loyalty.earnPointsPerTicket')}</Label>
             <Input
-              id="manualNumber"
-              value={manualNumber}
-              onChange={(e) => {
-                setManualNumber(e.target.value)
-                setCustomerNumber('')
-              }}
+              id="earnPointsPerTicket"
+              type="number"
+              min="1"
+              value={earnPointsPerTicket}
+              onChange={(e) => setEarnPointsPerTicket(e.target.value)}
               className="bg-background-dark border-border text-white"
-              placeholder="00000000"
+              placeholder={t('loyalty.notConfigured')}
             />
           </div>
-          {activeNumber && <p className="text-text-secondary text-sm">{t('loyalty.selectedCustomer', { number: activeNumber })}</p>}
+          <Button
+            type="button"
+            disabled={savingEarnConfig}
+            onClick={handleSaveEarnConfig}
+            className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+          >
+            {savingEarnConfig ? t('common.saving') : t('common.save')}
+          </Button>
         </CardContent>
       </Card>
 
       <Card className="arena-card">
         <CardHeader>
-          <CardTitle className="text-white">{t('loyalty.actionTitle')}</CardTitle>
+          <CardTitle className="text-white">{t('loyalty.redemptionConfigTitle')}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          {error && <p className="text-status-danger text-sm">{error}</p>}
-          {success && <p className="text-status-success text-sm">{success}</p>}
-          <div>
-            <Label htmlFor="amount" className="text-white">{t('loyalty.amount')}</Label>
-            <Input
-              id="amount"
-              type="number"
-              min="1"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              className="bg-background-dark border-border text-white"
-            />
+          <p className="text-text-secondary text-sm">{t('loyalty.redemptionConfigHint')}</p>
+          {configSaved && <p className="text-status-success text-sm">{t('loyalty.redemptionConfigSaved')}</p>}
+          <div className="space-y-2 border-t border-border pt-3">
+            <p className="text-white text-sm font-medium">{t('loyalty.redemptionFixedTitle')}</p>
+            <div>
+              <Label htmlFor="pointsPerTicket" className="text-white">{t('loyalty.pointsPerTicket')}</Label>
+              <Input
+                id="pointsPerTicket"
+                type="number"
+                min="1"
+                value={pointsPerTicket}
+                onChange={(e) => setPointsPerTicket(e.target.value)}
+                className="bg-background-dark border-border text-white"
+                placeholder={t('loyalty.notConfigured')}
+              />
+            </div>
           </div>
-          <div className="grid grid-cols-1 gap-2">
-            <Button type="button" disabled={submitting !== null} onClick={() => handleAction('earn')} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground">
-              {submitting === 'earn' ? t('common.saving') : t('loyalty.addPoints')}
-            </Button>
-            <Button type="button" variant="outline" disabled={submitting !== null} onClick={() => handleAction('redeem')} className="w-full">
-              {submitting === 'redeem' ? t('common.saving') : t('loyalty.redeemPoints')}
-            </Button>
-            <Button type="button" variant="outline" disabled={submitting !== null} onClick={() => handleAction('credit')} className="w-full">
-              {submitting === 'credit' ? t('common.saving') : t('loyalty.addCredit')}
+          <div className="space-y-2 border-t border-border pt-3">
+            <p className="text-white text-sm font-medium">{t('loyalty.redemptionPercentTitle')}</p>
+            {tierRows.map((row, i) => (
+              <div key={i} className="flex items-end gap-2">
+                <div className="flex-1">
+                  <Label htmlFor={`tierPercent-${i}`} className="text-white text-xs">{t('loyalty.tierPercent')}</Label>
+                  <Input
+                    id={`tierPercent-${i}`}
+                    type="number"
+                    min="1"
+                    max="100"
+                    value={row.percent}
+                    onChange={(e) => updateTierRow(i, 'percent', e.target.value)}
+                    className="bg-background-dark border-border text-white"
+                    placeholder="10"
+                  />
+                </div>
+                <div className="flex-1">
+                  <Label htmlFor={`tierPoints-${i}`} className="text-white text-xs">{t('loyalty.tierPoints')}</Label>
+                  <Input
+                    id={`tierPoints-${i}`}
+                    type="number"
+                    min="1"
+                    value={row.points}
+                    onChange={(e) => updateTierRow(i, 'points', e.target.value)}
+                    className="bg-background-dark border-border text-white"
+                    placeholder="10"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => removeTierRow(i)}
+                  disabled={tierRows.length === 1}
+                  className="shrink-0"
+                >
+                  {t('common.delete')}
+                </Button>
+              </div>
+            ))}
+            <Button type="button" variant="outline" onClick={addTierRow} className="w-full">
+              {t('loyalty.addTierRow')}
             </Button>
           </div>
+          <Button type="button" disabled={savingConfig} onClick={handleSaveConfig} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground">
+            {savingConfig ? t('common.saving') : t('common.save')}
+          </Button>
         </CardContent>
       </Card>
     </div>

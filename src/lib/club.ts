@@ -71,3 +71,16 @@ export async function updateArenaRedemptionConfig(clubId: string, update: ArenaR
     'loyalty.arena.redemptionPercentTiers': update.percentTiers.length > 0 ? update.percentTiers : deleteField()
   })
 }
+
+/**
+ * Owner/superadmin-only, same rule/reasoning as updateArenaRedemptionConfig
+ * above — sets the flat "points per ticket" rate the Digitálna pokladňa
+ * cash register uses for its "Pripísať body za vstupenky" action (see
+ * LoyaltyDomainConfig.earnPointsPerTicket's own doc comment). `null`
+ * clears it, disabling that action until reconfigured.
+ */
+export async function updateArenaEarnConfig(clubId: string, pointsPerTicket: number | null): Promise<void> {
+  await updateDoc(doc(db, 'clubs', clubId), {
+    'loyalty.arena.earnPointsPerTicket': pointsPerTicket != null ? pointsPerTicket : deleteField()
+  })
+}

@@ -564,32 +564,25 @@ async function fetchArenaLoyaltyConfig(db: FirebaseFirestore.Firestore, clubId: 
 }
 
 /**
- * Customer self-service: converts pre-paid `credit` (optionally topped up
- * by redeeming loyalty points, Fáza 3B) into real, scannable entrance
- * vouchers — see CLAUDE.md's "Kredit → vstupenky"/"Fáza 3B" notes. Unlike
- * the staff actions above, the caller here IS the customer whose balance
- * changes (no customerNumber lookup — it's always the signed-in caller's
- * own account), so this re-derives that from `request.auth.uid` directly
- * rather than trusting anything the client passes.
+ * Shared core of a credit→voucher draw — everything after the caller has
+ * been authorized and the target customer resolved. Used by both
+ * drawCreditVoucher (customer self-service, below) and
+ * drawCreditVoucherAsStaff (the "Digitálna pokladňa" cash register's
+ * "Použiť kredit" action) — they only differ in WHO the customer is and
+ * how that's determined, never in how the draw itself works.
  */
-export const drawCreditVoucher = onCall(async (request) => {
-  const db = getFirestore();
-  const customerSnap = await requireCustomerCaller(db, request.auth?.uid);
-  const customerRef = customerSnap.ref;
-  const customer = customerSnap.data() as { clubId?: string; email?: string; name?: string; loyaltyPoints?: { arena?: number } };
-
-  const { clubId, kioskVariantId, quantity, appOrigin, redemptionMode, redeemUnits, tierPercent } = (request.data ?? {}) as Partial<DrawCreditVoucherInput>;
-  if (
-    !clubId ||
-    !kioskVariantId ||
-    !appOrigin ||
-    typeof quantity !== "number" ||
-    !Number.isInteger(quantity) ||
-    quantity < 1 ||
-    quantity > MAX_VOUCHER_DRAW_QUANTITY
-  ) {
-    throw new HttpsError("invalid-argument", "Missing or invalid clubId/kioskVariantId/quantity/appOrigin.");
-  }
+async function performCreditVoucherDraw(
+  db: FirebaseFirestore.Firestore,
+  customerRef: FirebaseFirestore.DocumentReference,
+  customer: { clubId?: string; email?: string; name?: string; loyaltyPoints?: { arena?: number } },
+  clubId: string,
+  kioskVariantId: string,
+  quantity: number,
+  appOrigin: string,
+  redemptionMode: "fixed" | "percent" | undefined,
+  redeemUnits: number | undefined,
+  tierPercent: number | undefined
+): Promise<{ newBalance: number; voucherIds: string[] }> {
   if (customer.clubId !== clubId) {
     throw new HttpsError("permission-denied", "Club mismatch.");
   }
@@ -680,6 +673,81 @@ export const drawCreditVoucher = onCall(async (request) => {
   }
 
   return { newBalance, voucherIds: voucherRefs.map((r) => r.id) };
+}
+
+/**
+ * Customer self-service: converts pre-paid `credit` (optionally topped up
+ * by redeeming loyalty points, Fáza 3B) into real, scannable entrance
+ * vouchers — see CLAUDE.md's "Kredit → vstupenky"/"Fáza 3B" notes. Unlike
+ * the staff actions above, the caller here IS the customer whose balance
+ * changes (no customerNumber lookup — it's always the signed-in caller's
+ * own account), so this re-derives that from `request.auth.uid` directly
+ * rather than trusting anything the client passes.
+ */
+export const drawCreditVoucher = onCall(async (request) => {
+  const db = getFirestore();
+  const customerSnap = await requireCustomerCaller(db, request.auth?.uid);
+  const customer = customerSnap.data() as { clubId?: string; email?: string; name?: string; loyaltyPoints?: { arena?: number } };
+
+  const { clubId, kioskVariantId, quantity, appOrigin, redemptionMode, redeemUnits, tierPercent } = (request.data ?? {}) as Partial<DrawCreditVoucherInput>;
+  if (
+    !clubId ||
+    !kioskVariantId ||
+    !appOrigin ||
+    typeof quantity !== "number" ||
+    !Number.isInteger(quantity) ||
+    quantity < 1 ||
+    quantity > MAX_VOUCHER_DRAW_QUANTITY
+  ) {
+    throw new HttpsError("invalid-argument", "Missing or invalid clubId/kioskVariantId/quantity/appOrigin.");
+  }
+
+  return performCreditVoucherDraw(db, customerSnap.ref, customer, clubId, kioskVariantId, quantity, appOrigin, redemptionMode, redeemUnits, tierPercent);
+});
+
+interface DrawCreditVoucherAsStaffInput {
+  clubId: string;
+  customerNumber: string;
+  kioskVariantId: string;
+  quantity: number;
+  appOrigin: string;
+}
+
+/**
+ * Staff-operated sibling of drawCreditVoucher, for the "Digitálna
+ * pokladňa" cash register's "Použiť kredit" action: a cashier identifies
+ * the customer by their QR/customerNumber (same lookup
+ * addLoyaltyPoints/redeemLoyaltyPoints/topUpCredit above already use)
+ * rather than the customer being signed in themselves, and draws a real
+ * voucher from THEIR credit — same mechanics as the self-service draw
+ * (performCreditVoucherDraw), identical voucher/PDF/e-mail. Deliberately
+ * takes no redemption params — the cash register exposes "Uplatniť body
+ * pre zľavu" as its own separate action rather than combining the two in
+ * one step, so a staff-initiated draw always pays the full price from
+ * credit.
+ */
+export const drawCreditVoucherAsStaff = onCall(async (request) => {
+  const db = getFirestore();
+  await requireStaffCaller(db, request.auth?.uid);
+
+  const { clubId, customerNumber, kioskVariantId, quantity, appOrigin } = (request.data ?? {}) as Partial<DrawCreditVoucherAsStaffInput>;
+  if (
+    !clubId ||
+    !customerNumber ||
+    !kioskVariantId ||
+    !appOrigin ||
+    typeof quantity !== "number" ||
+    !Number.isInteger(quantity) ||
+    quantity < 1 ||
+    quantity > MAX_VOUCHER_DRAW_QUANTITY
+  ) {
+    throw new HttpsError("invalid-argument", "Missing or invalid clubId/customerNumber/kioskVariantId/quantity/appOrigin.");
+  }
+
+  const customerDoc = await findCustomerByNumber(db, clubId, customerNumber);
+  const customer = customerDoc.data() as { clubId?: string; email?: string; name?: string; loyaltyPoints?: { arena?: number } };
+
+  return performCreditVoucherDraw(db, customerDoc.ref, customer, clubId, kioskVariantId, quantity, appOrigin, undefined, undefined, undefined);
 });
 
 interface CreateVoucherCheckoutSessionInput {

@@ -85,6 +85,18 @@ export interface HappyHourRule {
 // was agreed (nothing ever read or wrote that field).
 export interface LoyaltyDomainConfig {
   happyHours?: HappyHourRule[]
+  // Flat earning rate for a staff-entered cash-ticket sale at the
+  // "Digitálna pokladňa" cash register (DigitalCashRegisterPage.tsx) —
+  // the cashier only ever types a ticket COUNT there (no product/price
+  // picker), so this is a single club-wide "points per ticket" rate
+  // rather than per-KioskVariant earning (that's the separate, still-
+  // unbuilt online-kiosk-purchase earning piece, Fáza 3A). Unset/0 means
+  // the cash register's "Pripísať body za vstupenky" action is disabled
+  // until an owner configures it. Distinct from redemptionFixed below,
+  // which prices a point *redemption*, not an *earning* rate — same
+  // shape, opposite direction, so kept as its own field rather than
+  // reused.
+  earnPointsPerTicket?: number
   // "N points = 1 free ticket" — a customer redeeming `pointsPerTicket`
   // points makes exactly one ticket in a multi-ticket purchase free; they
   // choose how many of the tickets they're buying to cover this way (up

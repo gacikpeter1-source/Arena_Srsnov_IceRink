@@ -122,6 +122,27 @@ export async function payForVoucherByCard(
   window.location.href = result.data.url
 }
 
+const drawCreditVoucherAsStaffCallable = httpsCallable<
+  { clubId: string; customerNumber: string; kioskVariantId: string; quantity: number; appOrigin: string },
+  DrawCreditVoucherResult
+>(functions, 'drawCreditVoucherAsStaff')
+
+// The "Digitálna pokladňa" cash register's "Použiť kredit" action — same
+// draw as drawCreditVoucher above, just on behalf of a customer the
+// cashier identified by QR/customerNumber rather than the signed-in
+// caller themselves. No redemption params: the cash register treats
+// "Uplatniť body pre zľavu" as a separate action.
+export async function drawCreditVoucherAsStaff(
+  clubId: string,
+  customerNumber: string,
+  kioskVariantId: string,
+  quantity: number,
+  appOrigin: string
+): Promise<DrawCreditVoucherResult> {
+  const result = await drawCreditVoucherAsStaffCallable({ clubId, customerNumber, kioskVariantId, quantity, appOrigin })
+  return result.data
+}
+
 // The entrance scanner's (QrScanPage.tsx) manual staff fallback — a plain
 // client write, same pattern lib/kiosk.ts's markKioskOrderCheckIn already
 // uses, allowed by firestore.rules' own narrow one-time check-in rule for

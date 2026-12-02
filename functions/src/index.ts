@@ -32,6 +32,7 @@ export {
   redeemLoyaltyPoints,
   topUpCredit,
   drawCreditVoucher,
+  drawCreditVoucherAsStaff,
   expireCreditVouchers,
   createVoucherCheckoutSession
 } from "./loyalty";

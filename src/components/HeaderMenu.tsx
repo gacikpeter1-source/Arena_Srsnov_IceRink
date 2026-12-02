@@ -222,8 +222,20 @@ export default function HeaderMenu({ club }: HeaderMenuProps) {
               {t('nav.manageKiosk')}
             </Link>
           )}
-          {/* assistant/owner/superadmin — same gate as AdminLoyaltyPage.tsx itself. */}
+          {/* assistant/owner/superadmin — same gate as DigitalCashRegisterPage.tsx
+              itself (the operational tool); AdminLoyaltyPage.tsx below it is
+              config-only, owner/superadmin, but still linked here for any
+              staff member to find their way to the settings page from it. */}
           {(staff?.role === 'assistant' || staff?.role === 'owner' || staff?.role === 'superadmin') && (
+            <Link
+              to="/admin/pokladna"
+              onClick={() => setOpen(false)}
+              className="block px-4 py-2 text-sm text-text-secondary hover:text-primary hover:bg-background-dark"
+            >
+              {t('nav.cashRegister')}
+            </Link>
+          )}
+          {(staff?.role === 'owner' || staff?.role === 'superadmin') && (
             <Link
               to="/admin/odmenovanie"
               onClick={() => setOpen(false)}
