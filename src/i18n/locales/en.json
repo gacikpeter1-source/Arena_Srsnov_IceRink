@@ -934,9 +934,10 @@
     "redemptionMode": "Redeem points",
     "redemptionNone": "Don't redeem points",
     "redemptionModeFixed": "{{points}} points = 1 free ticket",
-    "redemptionModePercent": "{{points}} points = {{percent}}% off",
+    "redemptionModePercent": "Percentage discount",
     "redeemUnitsFixed": "Number of free tickets",
-    "redeemUnitsPercent": "Number of discount blocks",
+    "selectTier": "Choose a discount",
+    "tierOption": "{{percent}}% off ({{points}} points)",
     "pointsNeeded": "Points needed: {{points}} (you have {{available}})",
     "notEnoughPoints": "You don't have enough points for this redemption."
   },
@@ -961,11 +962,12 @@
     "redemptionConfigTitle": "Point redemption",
     "redemptionConfigHint": "Both modes can be configured at once — the customer picks which one to use when buying tickets. An empty field means that mode is off.",
     "redemptionConfigSaved": "Settings saved.",
-    "redemptionFixedTitle": "Mode 1: points for a free ticket",
-    "pointsPerTicket": "Points for 1 free ticket",
+    "redemptionFixedTitle": "Exchange points for a ticket",
+    "pointsPerTicket": "Points for 1 ticket",
     "redemptionPercentTitle": "Mode 2: points for a percentage discount",
-    "pointsPerBlock": "Points per discount \"block\"",
-    "percentPerBlock": "Discount per block (%)",
+    "tierPercent": "Discount (%)",
+    "tierPoints": "Points",
+    "addTierRow": "Add another discount",
     "notConfigured": "not set"
   }
 }

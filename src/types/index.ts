@@ -90,12 +90,17 @@ export interface LoyaltyDomainConfig {
   // choose how many of the tickets they're buying to cover this way (up
   // to how many points they have and how many tickets they're buying).
   redemptionFixed?: { pointsPerTicket: number }
-  // A fixed block, e.g. "5 points = 10% off" — a customer redeeming
-  // `blocksRedeemed` whole blocks gets `blocksRedeemed * percentPerBlock`
-  // % off the purchase's whole total (capped at 100%). Deliberately only
-  // whole-block multiples, never an arbitrary points-to-percent ratio the
-  // customer picks freely.
-  redemptionPercent?: { pointsPerBlock: number; percentPerBlock: number }
+  // A curated list of discount tiers the owner defines directly, e.g.
+  // [{percent: 10, points: 10}, {percent: 50, points: 80}] — the customer
+  // picks exactly ONE tier per purchase (never combines/multiplies them),
+  // getting that tier's `percent` off the whole purchase total for that
+  // tier's `points`. Replaces an earlier "fixed block, repeatable N
+  // times" design (`pointsPerBlock`/`percentPerBlock`) the owner found
+  // confusing to reason about — a club wants to hand-pick its own
+  // specific offers (e.g. "10% for 10 points" and "50% for 80 points"
+  // need not sit on the same linear scale at all), not have the app
+  // compute them from one ratio.
+  redemptionPercentTiers?: { percent: number; points: number }[]
 }
 
 // One module's on/off state. `enabled: false` (or the key missing

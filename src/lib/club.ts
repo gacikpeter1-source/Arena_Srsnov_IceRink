@@ -48,8 +48,10 @@ export async function updateFreeIceSmsPhone(clubId: string, phone: string): Prom
 
 export interface ArenaRedemptionConfigUpdate {
   pointsPerTicket: number | null
-  pointsPerBlock: number | null
-  percentPerBlock: number | null
+  // A curated list of discount tiers (percent + the points they cost) —
+  // see LoyaltyDomainConfig's own doc comment. An empty array clears the
+  // whole mode, same as `pointsPerTicket: null` does for the fixed one.
+  percentTiers: { percent: number; points: number }[]
 }
 
 /**
@@ -57,17 +59,15 @@ export interface ArenaRedemptionConfigUpdate {
  * no rules change needed, `loyalty` is just one more field it already
  * covers). Set from AdminLoyaltyPage.tsx's redemption-settings section —
  * see LoyaltyDomainConfig's own doc comment for what the two modes mean.
- * A `null` value clears that mode entirely (e.g. the owner un-configures
- * the fixed exchange but keeps the percentage block), written via
- * `deleteField()` rather than `undefined`, which Firestore rejects.
+ * A `null`/empty value clears that mode entirely (e.g. the owner
+ * un-configures the fixed exchange but keeps the percentage tiers),
+ * written via `deleteField()` rather than `undefined`, which Firestore
+ * rejects.
  */
 export async function updateArenaRedemptionConfig(clubId: string, update: ArenaRedemptionConfigUpdate): Promise<void> {
   await updateDoc(doc(db, 'clubs', clubId), {
     'loyalty.arena.redemptionFixed':
       update.pointsPerTicket != null ? { pointsPerTicket: update.pointsPerTicket } : deleteField(),
-    'loyalty.arena.redemptionPercent':
-      update.pointsPerBlock != null && update.percentPerBlock != null
-        ? { pointsPerBlock: update.pointsPerBlock, percentPerBlock: update.percentPerBlock }
-        : deleteField()
+    'loyalty.arena.redemptionPercentTiers': update.percentTiers.length > 0 ? update.percentTiers : deleteField()
   })
 }

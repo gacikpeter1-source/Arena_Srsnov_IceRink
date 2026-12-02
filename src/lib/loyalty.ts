@@ -44,9 +44,13 @@ export async function topUpCredit(clubId: string, customerNumber: string, amount
 
 // Fáza 3B — how a draw/purchase redeems points, see LoyaltyDomainConfig's
 // own doc comment in src/types/index.ts for what the two modes mean.
+// `redeemUnits` (fixed mode: how many tickets to make free) and
+// `tierPercent` (percent mode: which configured tier, by its percent
+// value) are each only meaningful for their own mode.
 export interface RedemptionChoice {
   redemptionMode?: 'fixed' | 'percent'
   redeemUnits?: number
+  tierPercent?: number
 }
 
 interface DrawCreditVoucherResult {
@@ -55,7 +59,15 @@ interface DrawCreditVoucherResult {
 }
 
 const drawCreditVoucherCallable = httpsCallable<
-  { clubId: string; kioskVariantId: string; quantity: number; appOrigin: string; redemptionMode?: 'fixed' | 'percent'; redeemUnits?: number },
+  {
+    clubId: string
+    kioskVariantId: string
+    quantity: number
+    appOrigin: string
+    redemptionMode?: 'fixed' | 'percent'
+    redeemUnits?: number
+    tierPercent?: number
+  },
   DrawCreditVoucherResult
 >(functions, 'drawCreditVoucher')
 
@@ -79,7 +91,15 @@ export async function drawCreditVoucher(
 }
 
 const createVoucherCheckoutSessionCallable = httpsCallable<
-  { clubId: string; kioskVariantId: string; quantity: number; appOrigin: string; redemptionMode?: 'fixed' | 'percent'; redeemUnits?: number },
+  {
+    clubId: string
+    kioskVariantId: string
+    quantity: number
+    appOrigin: string
+    redemptionMode?: 'fixed' | 'percent'
+    redeemUnits?: number
+    tierPercent?: number
+  },
   { url: string }
 >(functions, 'createVoucherCheckoutSession')
 

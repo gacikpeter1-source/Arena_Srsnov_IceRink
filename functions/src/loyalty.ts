@@ -73,7 +73,9 @@ const CARD_VOUCHER_VALIDITY_DAYS = 365;
 
 interface RedemptionConfig {
   redemptionFixed?: { pointsPerTicket: number };
-  redemptionPercent?: { pointsPerBlock: number; percentPerBlock: number };
+  // A curated list of discount tiers (percent + the points they cost) —
+  // see LoyaltyDomainConfig's own doc comment in src/types/index.ts.
+  redemptionPercentTiers?: { percent: number; points: number }[];
 }
 
 interface RedemptionResult {
@@ -89,22 +91,29 @@ interface RedemptionResult {
 // failed-precondition) rather than silently falling back, since a
 // misconfigured/unaffordable redemption should never quietly turn into
 // "no discount" — the customer explicitly asked for one.
+//
+// `tierPercent` (percent mode only) identifies WHICH configured tier the
+// customer picked — re-looked-up against the club's own stored tiers
+// here (never trusting a client-supplied `points`/discount amount
+// directly), so a crafted request can't claim a tier that was never
+// actually configured.
 function computeRedemption(
   config: RedemptionConfig | undefined,
   quantity: number,
   unitPrice: number,
   mode: "fixed" | "percent" | undefined,
   redeemUnits: number | undefined,
+  tierPercent: number | undefined,
   pointsAvailable: number
 ): RedemptionResult {
   const baseTotal = Math.round(unitPrice * quantity * 100) / 100;
   if (!mode) {
     return { pointsNeeded: 0, freeTicketCount: 0, discountPercent: 0, totalAmount: baseTotal };
   }
-  if (!redeemUnits || !Number.isInteger(redeemUnits) || redeemUnits < 1) {
-    throw new HttpsError("invalid-argument", "Invalid redeemUnits.");
-  }
   if (mode === "fixed") {
+    if (!redeemUnits || !Number.isInteger(redeemUnits) || redeemUnits < 1) {
+      throw new HttpsError("invalid-argument", "Invalid redeemUnits.");
+    }
     const cfg = config?.redemptionFixed;
     if (!cfg || cfg.pointsPerTicket < 1) {
       throw new HttpsError("failed-precondition", "Fixed point redemption is not configured for this club.");
@@ -117,17 +126,19 @@ function computeRedemption(
     const totalAmount = Math.round(unitPrice * (quantity - freeTicketCount) * 100) / 100;
     return { pointsNeeded, freeTicketCount, discountPercent: 0, totalAmount };
   }
-  const cfg = config?.redemptionPercent;
-  if (!cfg || cfg.pointsPerBlock < 1 || cfg.percentPerBlock <= 0) {
-    throw new HttpsError("failed-precondition", "Percentage point redemption is not configured for this club.");
+  if (typeof tierPercent !== "number") {
+    throw new HttpsError("invalid-argument", "Missing tierPercent.");
   }
-  const pointsNeeded = redeemUnits * cfg.pointsPerBlock;
-  if (pointsNeeded > pointsAvailable) {
+  const tier = config?.redemptionPercentTiers?.find((t) => t.percent === tierPercent);
+  if (!tier) {
+    throw new HttpsError("failed-precondition", "This discount tier is not configured for this club.");
+  }
+  if (tier.points > pointsAvailable) {
     throw new HttpsError("failed-precondition", "Not enough points.");
   }
-  const discountPercent = Math.min(100, redeemUnits * cfg.percentPerBlock);
+  const discountPercent = Math.min(100, tier.percent);
   const totalAmount = Math.round(baseTotal * (1 - discountPercent / 100) * 100) / 100;
-  return { pointsNeeded, freeTicketCount: 0, discountPercent, totalAmount };
+  return { pointsNeeded: tier.points, freeTicketCount: 0, discountPercent, totalAmount };
 }
 
 // Writes one CreditVoucher doc per pre-created ref — shared by
@@ -534,8 +545,12 @@ interface DrawCreditVoucherInput {
   appOrigin: string;
   // Fáza 3B — see LoyaltyDomainConfig's own doc comment for the two
   // modes. Both unset = no redemption, pay the full amount in credit.
+  // `redeemUnits` (fixed mode: how many tickets to make free) and
+  // `tierPercent` (percent mode: which configured tier) are each only
+  // meaningful for their own mode.
   redemptionMode?: "fixed" | "percent";
   redeemUnits?: number;
+  tierPercent?: number;
 }
 
 // A family drawing 5 tickets at once still gets 5 separate vouchers, each
@@ -563,7 +578,7 @@ export const drawCreditVoucher = onCall(async (request) => {
   const customerRef = customerSnap.ref;
   const customer = customerSnap.data() as { clubId?: string; email?: string; name?: string; loyaltyPoints?: { arena?: number } };
 
-  const { clubId, kioskVariantId, quantity, appOrigin, redemptionMode, redeemUnits } = (request.data ?? {}) as Partial<DrawCreditVoucherInput>;
+  const { clubId, kioskVariantId, quantity, appOrigin, redemptionMode, redeemUnits, tierPercent } = (request.data ?? {}) as Partial<DrawCreditVoucherInput>;
   if (
     !clubId ||
     !kioskVariantId ||
@@ -582,7 +597,7 @@ export const drawCreditVoucher = onCall(async (request) => {
   const { productName, variantName, price } = await findKioskVariant(db, clubId, kioskVariantId);
   const loyaltyConfig = await fetchArenaLoyaltyConfig(db, clubId);
   const pointsAvailable = customer.loyaltyPoints?.arena ?? 0;
-  const redemption = computeRedemption(loyaltyConfig, quantity, price, redemptionMode, redeemUnits, pointsAvailable);
+  const redemption = computeRedemption(loyaltyConfig, quantity, price, redemptionMode, redeemUnits, tierPercent, pointsAvailable);
   const expiresAt = Timestamp.fromMillis(Date.now() + CREDIT_VOUCHER_EXPIRY_HOURS * 60 * 60 * 1000);
 
   const voucherRefs = Array.from({ length: quantity }, () => db.collection("creditVouchers").doc());
@@ -674,6 +689,7 @@ interface CreateVoucherCheckoutSessionInput {
   appOrigin: string;
   redemptionMode?: "fixed" | "percent";
   redeemUnits?: number;
+  tierPercent?: number;
 }
 
 /**
@@ -692,7 +708,7 @@ export const createVoucherCheckoutSession = onCall({ secrets: [stripeSecretKey] 
   const customerRef = customerSnap.ref;
   const customer = customerSnap.data() as { clubId?: string; email?: string; loyaltyPoints?: { arena?: number } };
 
-  const { clubId, kioskVariantId, quantity, appOrigin, redemptionMode, redeemUnits } = (request.data ?? {}) as Partial<CreateVoucherCheckoutSessionInput>;
+  const { clubId, kioskVariantId, quantity, appOrigin, redemptionMode, redeemUnits, tierPercent } = (request.data ?? {}) as Partial<CreateVoucherCheckoutSessionInput>;
   if (
     !clubId ||
     !kioskVariantId ||
@@ -724,7 +740,7 @@ export const createVoucherCheckoutSession = onCall({ secrets: [stripeSecretKey] 
 
   const { productName, variantName, price } = await findKioskVariant(db, clubId, kioskVariantId);
   const pointsAvailable = customer.loyaltyPoints?.arena ?? 0;
-  const redemption = computeRedemption(club.loyalty?.arena, quantity, price, redemptionMode, redeemUnits, pointsAvailable);
+  const redemption = computeRedemption(club.loyalty?.arena, quantity, price, redemptionMode, redeemUnits, tierPercent, pointsAvailable);
   if (redemption.totalAmount <= 0) {
     throw new HttpsError(
       "failed-precondition",

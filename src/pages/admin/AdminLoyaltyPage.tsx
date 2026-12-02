@@ -53,15 +53,19 @@ export default function AdminLoyaltyPage() {
   const [success, setSuccess] = useState<string | null>(null)
 
   const [pointsPerTicket, setPointsPerTicket] = useState('')
-  const [pointsPerBlock, setPointsPerBlock] = useState('')
-  const [percentPerBlock, setPercentPerBlock] = useState('')
+  // One row per discount tier the owner has configured — see
+  // LoyaltyDomainConfig's own doc comment. Kept as strings (not numbers)
+  // for the same reason `pointsPerTicket` already is: an input mid-edit
+  // (e.g. a cleared field) is valid UI state even though it isn't a
+  // valid number yet.
+  const [tierRows, setTierRows] = useState<{ percent: string; points: string }[]>([{ percent: '', points: '' }])
   const [savingConfig, setSavingConfig] = useState(false)
   const [configSaved, setConfigSaved] = useState(false)
 
   useEffect(() => {
     setPointsPerTicket(club?.loyalty?.arena?.redemptionFixed?.pointsPerTicket?.toString() ?? '')
-    setPointsPerBlock(club?.loyalty?.arena?.redemptionPercent?.pointsPerBlock?.toString() ?? '')
-    setPercentPerBlock(club?.loyalty?.arena?.redemptionPercent?.percentPerBlock?.toString() ?? '')
+    const tiers = club?.loyalty?.arena?.redemptionPercentTiers
+    setTierRows(tiers && tiers.length > 0 ? tiers.map((t) => ({ percent: t.percent.toString(), points: t.points.toString() })) : [{ percent: '', points: '' }])
   }, [club])
 
   useEffect(() => {
@@ -126,18 +130,27 @@ export default function AdminLoyaltyPage() {
     }
   }
 
+  const updateTierRow = (index: number, field: 'percent' | 'points', value: string) => {
+    setTierRows((rows) => rows.map((row, i) => (i === index ? { ...row, [field]: value } : row)))
+  }
+
+  const addTierRow = () => setTierRows((rows) => [...rows, { percent: '', points: '' }])
+
+  const removeTierRow = (index: number) => setTierRows((rows) => rows.filter((_, i) => i !== index))
+
   const handleSaveConfig = async () => {
     if (!club) return
     const parsedPointsPerTicket = pointsPerTicket.trim() === '' ? null : Number(pointsPerTicket)
-    const parsedPointsPerBlock = pointsPerBlock.trim() === '' ? null : Number(pointsPerBlock)
-    const parsedPercentPerBlock = percentPerBlock.trim() === '' ? null : Number(percentPerBlock)
+    const percentTiers = tierRows
+      .filter((row) => row.percent.trim() !== '' && row.points.trim() !== '')
+      .map((row) => ({ percent: Number(row.percent), points: Number(row.points) }))
+      .filter((t) => Number.isFinite(t.percent) && t.percent > 0 && Number.isFinite(t.points) && t.points > 0)
     setSavingConfig(true)
     setConfigSaved(false)
     try {
       await updateArenaRedemptionConfig(club.id, {
         pointsPerTicket: parsedPointsPerTicket != null && parsedPointsPerTicket > 0 ? parsedPointsPerTicket : null,
-        pointsPerBlock: parsedPointsPerBlock != null && parsedPointsPerBlock > 0 ? parsedPointsPerBlock : null,
-        percentPerBlock: parsedPercentPerBlock != null && parsedPercentPerBlock > 0 ? parsedPercentPerBlock : null
+        percentTiers
       })
       setConfigSaved(true)
     } finally {
@@ -175,31 +188,47 @@ export default function AdminLoyaltyPage() {
             </div>
             <div className="space-y-2 border-t border-border pt-3">
               <p className="text-white text-sm font-medium">{t('loyalty.redemptionPercentTitle')}</p>
-              <div>
-                <Label htmlFor="pointsPerBlock" className="text-white">{t('loyalty.pointsPerBlock')}</Label>
-                <Input
-                  id="pointsPerBlock"
-                  type="number"
-                  min="1"
-                  value={pointsPerBlock}
-                  onChange={(e) => setPointsPerBlock(e.target.value)}
-                  className="bg-background-dark border-border text-white"
-                  placeholder={t('loyalty.notConfigured')}
-                />
-              </div>
-              <div>
-                <Label htmlFor="percentPerBlock" className="text-white">{t('loyalty.percentPerBlock')}</Label>
-                <Input
-                  id="percentPerBlock"
-                  type="number"
-                  min="1"
-                  max="100"
-                  value={percentPerBlock}
-                  onChange={(e) => setPercentPerBlock(e.target.value)}
-                  className="bg-background-dark border-border text-white"
-                  placeholder={t('loyalty.notConfigured')}
-                />
-              </div>
+              {tierRows.map((row, i) => (
+                <div key={i} className="flex items-end gap-2">
+                  <div className="flex-1">
+                    <Label htmlFor={`tierPercent-${i}`} className="text-white text-xs">{t('loyalty.tierPercent')}</Label>
+                    <Input
+                      id={`tierPercent-${i}`}
+                      type="number"
+                      min="1"
+                      max="100"
+                      value={row.percent}
+                      onChange={(e) => updateTierRow(i, 'percent', e.target.value)}
+                      className="bg-background-dark border-border text-white"
+                      placeholder="10"
+                    />
+                  </div>
+                  <div className="flex-1">
+                    <Label htmlFor={`tierPoints-${i}`} className="text-white text-xs">{t('loyalty.tierPoints')}</Label>
+                    <Input
+                      id={`tierPoints-${i}`}
+                      type="number"
+                      min="1"
+                      value={row.points}
+                      onChange={(e) => updateTierRow(i, 'points', e.target.value)}
+                      className="bg-background-dark border-border text-white"
+                      placeholder="10"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => removeTierRow(i)}
+                    disabled={tierRows.length === 1}
+                    className="shrink-0"
+                  >
+                    {t('common.delete')}
+                  </Button>
+                </div>
+              ))}
+              <Button type="button" variant="outline" onClick={addTierRow} className="w-full">
+                {t('loyalty.addTierRow')}
+              </Button>
             </div>
             <Button type="button" disabled={savingConfig} onClick={handleSaveConfig} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground">
               {savingConfig ? t('common.saving') : t('common.save')}

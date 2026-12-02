@@ -4918,16 +4918,25 @@ credit or card, customer's choice of mode.** `LoyaltyDomainConfig`'s
 never-wired `discountMode` field (Fáza 1's first draft) is gone,
 replaced by two real, independently-configurable redemption modes — see
 that type's own doc comment in `src/types/index.ts`:
-- `redemptionFixed: { pointsPerTicket }` — "N points = 1 free ticket".
-  The customer picks how many of the tickets in a single purchase to
-  cover this way (up to both their points and the purchase's own
-  quantity).
-- `redemptionPercent: { pointsPerBlock, percentPerBlock }` — a fixed
-  block, e.g. "5 points = 10% off"; the customer redeems whole blocks
-  (never an arbitrary points→percent ratio), discounting the whole
-  purchase total, capped at 100%.
+- `redemptionFixed: { pointsPerTicket }` — "N points = 1 free ticket"
+  (admin label: "Výmena bodov za vstupenku"). The customer picks how
+  many of the tickets in a single purchase to cover this way (up to
+  both their points and the purchase's own quantity).
+- `redemptionPercentTiers: { percent, points }[]` — a curated list of
+  discount tiers the owner types in directly (e.g. "10% off = 10
+  points", "50% off = 80 points", as many rows as the owner adds via
+  `AdminLoyaltyPage.tsx`'s "Pridať ďalšiu zľavu" button) — the customer
+  picks exactly ONE tier per purchase from a `<select>` built from this
+  same list. **Follow-up, replacing the original design**: this started
+  as a single fixed block (`pointsPerBlock`/`percentPerBlock`) the
+  customer could redeem multiple times — reworked per explicit owner
+  feedback into this flatter, hand-curated list instead, since a club's
+  real offers don't necessarily sit on one linear ratio (e.g. "10% for
+  10 points" and "50% for 80 points" aren't the same points-per-percent
+  rate) and a block the customer multiplies themselves was harder for
+  an owner to reason about than just writing out each real offer.
 
-Both can be configured and active at once — **the customer always
+Both modes can be configured and active at once — **the customer always
 chooses which one (if either) to use**, never the owner picking a single
 club-wide mode; the two are mutually exclusive **per purchase** (a draw
 either goes through `'fixed'` or `'percent'`, never both at once).
@@ -4935,24 +4944,28 @@ Configured by owner/superadmin from a new section on
 `AdminLoyaltyPage.tsx` (`updateArenaRedemptionConfig`, `lib/club.ts`) —
 writes `clubs/{clubId}.loyalty.arena`, needing no `firestore.rules`
 change at all since that field was already covered by the existing
-`isOwnerOrAbove` update rule on `clubs/{clubId}`. An unset mode (empty
-field, written via `deleteField()`) is simply off.
+`isOwnerOrAbove` update rule on `clubs/{clubId}`. An unset/empty mode
+(written via `deleteField()`) is simply off.
 
 `computeRedemption` (`functions/src/loyalty.ts`) is the one shared
 calculation both payment paths use — given the config, a purchase's
-quantity/unit price, the chosen mode + how many units of it, and the
+quantity/unit price, the chosen mode (`'fixed'` + how many tickets to
+free, or `'percent'` + which tier's `percent` value was picked — always
+re-looked-up against the club's own stored tiers server-side, never
+trusting a client-supplied points/discount amount directly), and the
 customer's current points balance, it returns the points needed, how
-many tickets are free (`'fixed'`) or the discount percent (`'percent'`),
-and the resulting total. Throws (not a silent no-discount fallback) if
-the requested mode isn't configured or the customer can't afford it —
-`MyAccountPage.tsx` mirrors the exact same formula client-side purely for
-a live preview (grayed-out "Vybrať"/"Zaplatiť kartou" buttons, a
+many tickets are free or the discount percent, and the resulting total.
+Throws (not a silent no-discount fallback) if the requested mode/tier
+isn't configured or the customer can't afford it — `MyAccountPage.tsx`
+mirrors the exact same formula client-side purely for a live preview
+(grayed-out "Vybrať"/"Zaplatiť kartou" buttons, a
 `pointsNeeded`/`notEnoughPoints` hint) — the server call is still what
 actually validates and moves anything.
 
 **Credit path**: `drawCreditVoucher` now also accepts
-`redemptionMode`/`redeemUnits`, applies `computeRedemption`, and — inside
-the same transaction that already deducted `credit` — also deducts
+`redemptionMode` + (`redeemUnits` for `'fixed'`, or `tierPercent` for
+`'percent'`), applies `computeRedemption`, and — inside the same
+transaction that already deducted `credit` — also deducts
 `loyaltyPoints.arena` and logs a second `loyaltyTransactions` row
 (`type: 'redeem'`) alongside the existing `creditDraw` one.
 

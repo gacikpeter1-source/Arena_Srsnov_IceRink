@@ -934,9 +934,10 @@
     "redemptionMode": "Uplatniť body",
     "redemptionNone": "Neuplatniť body",
     "redemptionModeFixed": "{{points}} bodov = 1 vstupenka zadarmo",
-    "redemptionModePercent": "{{points}} bodov = {{percent}} % zľava",
+    "redemptionModePercent": "Percentuálna zľava",
     "redeemUnitsFixed": "Počet vstupeniek zadarmo",
-    "redeemUnitsPercent": "Počet balíkov zľavy",
+    "selectTier": "Vyberte zľavu",
+    "tierOption": "{{percent}} % zľava ({{points}} bodov)",
     "pointsNeeded": "Potrebné body: {{points}} (máte {{available}})",
     "notEnoughPoints": "Nemáte dosť bodov na toto uplatnenie."
   },
@@ -961,11 +962,12 @@
     "redemptionConfigTitle": "Uplatňovanie bodov",
     "redemptionConfigHint": "Oba spôsoby môžu byť nastavené naraz — zákazník si pri nákupe vstupeniek vyberie, ktorý chce použiť. Nevyplnené pole = daný spôsob je vypnutý.",
     "redemptionConfigSaved": "Nastavenia boli uložené.",
-    "redemptionFixedTitle": "Spôsob 1: body za vstupenku zadarmo",
-    "pointsPerTicket": "Počet bodov za 1 vstupenku zadarmo",
+    "redemptionFixedTitle": "Výmena bodov za vstupenku",
+    "pointsPerTicket": "Počet bodov za 1 vstupenku",
     "redemptionPercentTitle": "Spôsob 2: body za percentuálnu zľavu",
-    "pointsPerBlock": "Počet bodov za jeden \"balík\" zľavy",
-    "percentPerBlock": "Zľava za jeden balík (%)",
+    "tierPercent": "Zľava (%)",
+    "tierPoints": "Body",
+    "addTierRow": "Pridať ďalšiu zľavu",
     "notConfigured": "nenastavené"
   }
 }

@@ -37,7 +37,12 @@ export default function MyAccountPage() {
   const [selectedKey, setSelectedKey] = useState('')
   const [quantity, setQuantity] = useState('1')
   const [redemptionMode, setRedemptionMode] = useState<'none' | 'fixed' | 'percent'>('none')
+  // Fixed mode: how many tickets to make free. Percent mode: which
+  // configured tier (by its `percent` value, as a string for the
+  // <select>) the customer picked — not a count, since tiers are a
+  // curated list, not a repeatable block.
   const [redeemUnits, setRedeemUnits] = useState('1')
+  const [selectedTierPercent, setSelectedTierPercent] = useState('')
   const [drawing, setDrawing] = useState(false)
   const [payingByCard, setPayingByCard] = useState(false)
   const [drawError, setDrawError] = useState<string | null>(null)
@@ -81,17 +86,18 @@ export default function MyAccountPage() {
   const pointsAvailable = customer?.loyaltyPoints?.arena ?? 0
 
   const redemptionFixed = club?.loyalty?.arena?.redemptionFixed
-  const redemptionPercent = club?.loyalty?.arena?.redemptionPercent
+  const redemptionPercentTiers = club?.loyalty?.arena?.redemptionPercentTiers ?? []
+  const selectedTier = redemptionPercentTiers.find((t) => t.percent.toString() === selectedTierPercent)
 
   // Mirrors functions/src/loyalty.ts's own computeRedemption — purely for
   // a live preview; the server always re-validates and is the only thing
   // that actually moves a balance.
   const redemption = useMemo(() => {
     const baseTotal = selectedVariant && Number.isFinite(parsedQuantity) && parsedQuantity > 0 ? selectedVariant.price * parsedQuantity : 0
-    if (!selectedVariant || redemptionMode === 'none' || !Number.isInteger(parsedRedeemUnits) || parsedRedeemUnits < 1) {
+    if (!selectedVariant || redemptionMode === 'none') {
       return { pointsNeeded: 0, freeTicketCount: 0, discountPercent: 0, totalAmount: baseTotal }
     }
-    if (redemptionMode === 'fixed' && redemptionFixed) {
+    if (redemptionMode === 'fixed' && redemptionFixed && Number.isInteger(parsedRedeemUnits) && parsedRedeemUnits >= 1) {
       const freeTicketCount = Math.min(parsedRedeemUnits, parsedQuantity)
       const pointsNeeded = freeTicketCount * redemptionFixed.pointsPerTicket
       return {
@@ -101,13 +107,12 @@ export default function MyAccountPage() {
         totalAmount: selectedVariant.price * (parsedQuantity - freeTicketCount)
       }
     }
-    if (redemptionMode === 'percent' && redemptionPercent) {
-      const pointsNeeded = parsedRedeemUnits * redemptionPercent.pointsPerBlock
-      const discountPercent = Math.min(100, parsedRedeemUnits * redemptionPercent.percentPerBlock)
-      return { pointsNeeded, freeTicketCount: 0, discountPercent, totalAmount: baseTotal * (1 - discountPercent / 100) }
+    if (redemptionMode === 'percent' && selectedTier) {
+      const discountPercent = Math.min(100, selectedTier.percent)
+      return { pointsNeeded: selectedTier.points, freeTicketCount: 0, discountPercent, totalAmount: baseTotal * (1 - discountPercent / 100) }
     }
     return { pointsNeeded: 0, freeTicketCount: 0, discountPercent: 0, totalAmount: baseTotal }
-  }, [selectedVariant, parsedQuantity, redemptionMode, parsedRedeemUnits, redemptionFixed, redemptionPercent])
+  }, [selectedVariant, parsedQuantity, redemptionMode, parsedRedeemUnits, redemptionFixed, selectedTier])
 
   const totalPrice = redemption.totalAmount
   const redemptionAffordable = redemption.pointsNeeded <= pointsAvailable
@@ -119,8 +124,11 @@ export default function MyAccountPage() {
     navigate('/')
   }
 
-  const redemptionChoice = (): RedemptionChoice =>
-    redemptionMode === 'none' ? {} : { redemptionMode, redeemUnits: parsedRedeemUnits }
+  const redemptionChoice = (): RedemptionChoice => {
+    if (redemptionMode === 'none') return {}
+    if (redemptionMode === 'fixed') return { redemptionMode, redeemUnits: parsedRedeemUnits }
+    return { redemptionMode, tierPercent: selectedTier?.percent }
+  }
 
   const handleDraw = async () => {
     if (!club || !selectedVariant || !Number.isInteger(parsedQuantity) || parsedQuantity < 1) {
@@ -234,33 +242,30 @@ export default function MyAccountPage() {
                 />
               </div>
 
-              {(redemptionFixed || redemptionPercent) && pointsAvailable > 0 && (
+              {(redemptionFixed || redemptionPercentTiers.length > 0) && pointsAvailable > 0 && (
                 <div className="space-y-2">
                   <Label htmlFor="redemptionMode" className="text-white">{t('customer.redemptionMode')}</Label>
                   <select
                     id="redemptionMode"
                     value={redemptionMode}
-                    onChange={(e) => setRedemptionMode(e.target.value as 'none' | 'fixed' | 'percent')}
+                    onChange={(e) => {
+                      const mode = e.target.value as 'none' | 'fixed' | 'percent'
+                      setRedemptionMode(mode)
+                      if (mode === 'percent' && redemptionPercentTiers.length > 0) {
+                        setSelectedTierPercent(redemptionPercentTiers[0].percent.toString())
+                      }
+                    }}
                     className="w-full bg-background-dark border border-border text-white rounded-md px-3 py-2"
                   >
                     <option value="none">{t('customer.redemptionNone')}</option>
                     {redemptionFixed && (
                       <option value="fixed">{t('customer.redemptionModeFixed', { points: redemptionFixed.pointsPerTicket })}</option>
                     )}
-                    {redemptionPercent && (
-                      <option value="percent">
-                        {t('customer.redemptionModePercent', {
-                          points: redemptionPercent.pointsPerBlock,
-                          percent: redemptionPercent.percentPerBlock
-                        })}
-                      </option>
-                    )}
+                    {redemptionPercentTiers.length > 0 && <option value="percent">{t('customer.redemptionModePercent')}</option>}
                   </select>
-                  {redemptionMode !== 'none' && (
+                  {redemptionMode === 'fixed' && (
                     <>
-                      <Label htmlFor="redeemUnits" className="text-white">
-                        {redemptionMode === 'fixed' ? t('customer.redeemUnitsFixed') : t('customer.redeemUnitsPercent')}
-                      </Label>
+                      <Label htmlFor="redeemUnits" className="text-white">{t('customer.redeemUnitsFixed')}</Label>
                       <Input
                         id="redeemUnits"
                         type="number"
@@ -269,6 +274,27 @@ export default function MyAccountPage() {
                         onChange={(e) => setRedeemUnits(e.target.value)}
                         className="bg-background-dark border-border text-white"
                       />
+                    </>
+                  )}
+                  {redemptionMode === 'percent' && (
+                    <>
+                      <Label htmlFor="tierPercent" className="text-white">{t('customer.selectTier')}</Label>
+                      <select
+                        id="tierPercent"
+                        value={selectedTierPercent}
+                        onChange={(e) => setSelectedTierPercent(e.target.value)}
+                        className="w-full bg-background-dark border border-border text-white rounded-md px-3 py-2"
+                      >
+                        {redemptionPercentTiers.map((tier) => (
+                          <option key={tier.percent} value={tier.percent}>
+                            {t('customer.tierOption', { percent: tier.percent, points: tier.points })}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+                  {redemptionMode !== 'none' && (
+                    <>
                       <p className="text-text-secondary text-xs">
                         {t('customer.pointsNeeded', { points: redemption.pointsNeeded, available: pointsAvailable })}
                       </p>
