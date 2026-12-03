@@ -10,7 +10,6 @@ import {
   updateKioskProduct
 } from '@/lib/kiosk'
 import { KioskProduct, KioskVariant } from '@/types'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -44,6 +43,13 @@ const EMPTY_VARIANT_ROW: VariantRow = { name: '', price: '', points: '' }
  * Owner/superadmin only — narrower than every other staff-config page in
  * this app (which typically also trusts a plain assistant/trainer), per
  * explicit product direction that pricing is an owner-level decision.
+ *
+ * Visual design follows the house style established on MyAccountPage.tsx
+ * (see CLAUDE.md's "MyAccountPage's look is the new default design
+ * language" note) and already carried over to DigitalCashRegisterPage.tsx
+ * — no grey `.arena-card`/`bg-background-dark` panels, just a plain
+ * border that lights up on hover, with spacing (not a filled background)
+ * doing the grouping.
  */
 export default function AdminKioskPage() {
   const { t } = useTranslation()
@@ -195,138 +201,135 @@ export default function AdminKioskPage() {
         <div className="space-y-3">
           {products.length === 0 && <p className="text-text-muted text-sm">{t('kiosk.none')}</p>}
           {products.map((product) => (
-            <Card key={product.id} className={`arena-card ${product.active ? '' : 'opacity-55'}`}>
-              <CardContent className="py-4 flex items-start gap-4">
-                <div className="flex-1 min-w-0 space-y-2">
-                  <p className="text-white font-semibold text-base">{product.name}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {product.variants.map((v) => (
-                      <span
-                        key={v.id}
-                        className="inline-flex items-center gap-1 rounded-full bg-background-dark border border-border px-2.5 py-1 text-xs text-text-secondary"
-                      >
-                        {v.name}
-                        <span className="text-primary font-semibold mono">{v.price.toFixed(2).replace('.', ',')} €</span>
-                        {!!v.loyaltyPointsEarned && (
-                          <span className="text-status-success font-semibold mono">
-                            {t('kiosk.pointsBadge', { points: v.loyaltyPointsEarned })}
-                          </span>
-                        )}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                <div className="flex flex-col items-end gap-2 shrink-0">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={product.active}
-                    aria-label={product.active ? t('kiosk.deactivate', { name: product.name }) : t('kiosk.activate', { name: product.name })}
-                    disabled={togglingId === product.id}
-                    onClick={() => handleToggleActive(product)}
-                    className="relative w-11 h-6 rounded-full border-none cursor-pointer disabled:opacity-50"
-                    style={{ background: product.active ? '#22c55e' : '#3a3a3a' }}
-                  >
+            <div
+              key={product.id}
+              className={`rounded-xl border border-border px-4 py-4 flex items-start gap-4 ${product.active ? '' : 'opacity-55'}`}
+            >
+              <div className="flex-1 min-w-0 space-y-2">
+                <p className="text-white font-semibold text-base">{product.name}</p>
+                <div className="flex flex-wrap gap-2">
+                  {product.variants.map((v) => (
                     <span
-                      className="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all"
-                      style={{ left: product.active ? '22px' : '2px' }}
-                    />
-                  </button>
-                  <div className="flex gap-1">
-                    <Button type="button" variant="outline" size="sm" onClick={() => handleEdit(product)}>
-                      {t('common.edit')}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="text-status-danger"
-                      onClick={() => handleDelete(product)}
+                      key={v.id}
+                      className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs text-text-secondary"
                     >
-                      {t('common.delete')}
-                    </Button>
-                  </div>
+                      {v.name}
+                      <span className="text-primary font-semibold mono">{v.price.toFixed(2).replace('.', ',')} €</span>
+                      {!!v.loyaltyPointsEarned && (
+                        <span className="text-status-success font-semibold mono">
+                          {t('kiosk.pointsBadge', { points: v.loyaltyPointsEarned })}
+                        </span>
+                      )}
+                    </span>
+                  ))}
                 </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
-
-      <Card className="arena-card">
-        <CardHeader>
-          <CardTitle className="text-white text-base">{editingId ? t('kiosk.editProduct') : t('kiosk.newProduct')}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="kioskName">{t('kiosk.productName')}</Label>
-              <Input
-                id="kioskName"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={t('kiosk.productNamePlaceholder')}
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label>{t('kiosk.variants')}</Label>
-              <p className="text-text-muted text-xs">{t('kiosk.variantPointsHint')}</p>
-              {variantRows.map((row, index) => (
-                <div key={index} className="flex items-center gap-2">
-                  <Input
-                    value={row.name}
-                    onChange={(e) => handleVariantChange(index, 'name', e.target.value)}
-                    placeholder={t('kiosk.variantNamePlaceholder')}
-                    className="flex-1"
+              </div>
+              <div className="flex flex-col items-end gap-2 shrink-0">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={product.active}
+                  aria-label={product.active ? t('kiosk.deactivate', { name: product.name }) : t('kiosk.activate', { name: product.name })}
+                  disabled={togglingId === product.id}
+                  onClick={() => handleToggleActive(product)}
+                  className="relative w-11 h-6 rounded-full border-none cursor-pointer disabled:opacity-50"
+                  style={{ background: product.active ? '#22c55e' : '#3a3a3a' }}
+                >
+                  <span
+                    className="absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all"
+                    style={{ left: product.active ? '22px' : '2px' }}
                   />
-                  <Input
-                    value={row.price}
-                    onChange={(e) => handleVariantChange(index, 'price', e.target.value)}
-                    placeholder="3,50"
-                    className="w-24 mono"
-                    inputMode="decimal"
-                  />
-                  <span className="text-text-muted text-sm">€</span>
-                  <Input
-                    value={row.points}
-                    onChange={(e) => handleVariantChange(index, 'points', e.target.value)}
-                    placeholder={t('kiosk.variantPointsPlaceholder')}
-                    className="w-16 mono"
-                    inputMode="numeric"
-                    aria-label={t('kiosk.variantPointsPlaceholder')}
-                  />
-                  <span className="text-text-muted text-sm">{t('kiosk.pointsSuffix')}</span>
+                </button>
+                <div className="flex gap-1">
+                  <Button type="button" variant="outline" size="sm" onClick={() => handleEdit(product)}>
+                    {t('common.edit')}
+                  </Button>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => handleRemoveVariantRow(index)}
-                    disabled={variantRows.length <= 1}
-                    aria-label={t('kiosk.removeVariant')}
+                    className="text-status-danger"
+                    onClick={() => handleDelete(product)}
                   >
-                    ×
+                    {t('common.delete')}
                   </Button>
                 </div>
-              ))}
-              <Button type="button" variant="outline" size="sm" onClick={handleAddVariantRow}>
-                {t('kiosk.addVariant')}
-              </Button>
+              </div>
             </div>
+          ))}
+        </div>
+      )}
 
-            <div className="flex gap-2">
-              <Button type="submit" disabled={!canSubmit} className="bg-primary hover:bg-primary-gold text-primary-foreground">
-                {busy ? t('common.saving') : editingId ? t('common.save') : t('kiosk.addProduct')}
-              </Button>
-              {editingId && (
-                <Button type="button" variant="outline" onClick={resetForm}>
-                  {t('common.cancel')}
+      <div className="rounded-xl border border-border px-4 py-4 space-y-4">
+        <h2 className="text-white font-semibold text-base">{editingId ? t('kiosk.editProduct') : t('kiosk.newProduct')}</h2>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="kioskName">{t('kiosk.productName')}</Label>
+            <Input
+              id="kioskName"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={t('kiosk.productNamePlaceholder')}
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label>{t('kiosk.variants')}</Label>
+            <p className="text-text-muted text-xs">{t('kiosk.variantPointsHint')}</p>
+            {variantRows.map((row, index) => (
+              <div key={index} className="flex items-center gap-2">
+                <Input
+                  value={row.name}
+                  onChange={(e) => handleVariantChange(index, 'name', e.target.value)}
+                  placeholder={t('kiosk.variantNamePlaceholder')}
+                  className="flex-1"
+                />
+                <Input
+                  value={row.price}
+                  onChange={(e) => handleVariantChange(index, 'price', e.target.value)}
+                  placeholder="3,50"
+                  className="w-24 mono"
+                  inputMode="decimal"
+                />
+                <span className="text-text-muted text-sm">€</span>
+                <Input
+                  value={row.points}
+                  onChange={(e) => handleVariantChange(index, 'points', e.target.value)}
+                  placeholder={t('kiosk.variantPointsPlaceholder')}
+                  className="w-16 mono"
+                  inputMode="numeric"
+                  aria-label={t('kiosk.variantPointsPlaceholder')}
+                />
+                <span className="text-text-muted text-sm">{t('kiosk.pointsSuffix')}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleRemoveVariantRow(index)}
+                  disabled={variantRows.length <= 1}
+                  aria-label={t('kiosk.removeVariant')}
+                >
+                  ×
                 </Button>
-              )}
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+              </div>
+            ))}
+            <Button type="button" variant="outline" size="sm" onClick={handleAddVariantRow}>
+              {t('kiosk.addVariant')}
+            </Button>
+          </div>
+
+          <div className="flex gap-2">
+            <Button type="submit" disabled={!canSubmit} className="bg-primary hover:bg-primary-gold text-primary-foreground">
+              {busy ? t('common.saving') : editingId ? t('common.save') : t('kiosk.addProduct')}
+            </Button>
+            {editingId && (
+              <Button type="button" variant="outline" onClick={resetForm}>
+                {t('common.cancel')}
+              </Button>
+            )}
+          </div>
+        </form>
+      </div>
     </div>
   )
 }
