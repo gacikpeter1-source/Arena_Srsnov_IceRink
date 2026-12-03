@@ -174,8 +174,9 @@ export default function MyAccountPage() {
   }
 
   return (
-    <div className="content-container py-12 max-w-sm mx-auto">
+    <div className="content-container py-12 max-w-sm mx-auto space-y-4">
       <BackButton fallback="/" />
+
       <Card className="arena-card">
         <CardHeader>
           <CardTitle className="text-white">{t('customer.accountTitle')}</CardTitle>
@@ -197,7 +198,11 @@ export default function MyAccountPage() {
               {t('customer.yourNumber', { number: customer.customerNumber })}
             </p>
           </div>
+        </CardContent>
+      </Card>
 
+      <Card className="arena-card">
+        <CardContent className="py-5">
           <div className="grid grid-cols-2 gap-3 text-center">
             <div className="rounded-md bg-background-dark border border-border py-3">
               <p className="text-2xl font-bold text-primary">{customer.loyaltyPoints?.arena ?? 0}</p>
@@ -208,9 +213,12 @@ export default function MyAccountPage() {
               <p className="text-text-muted text-xs">{t('customer.creditLabel')}</p>
             </div>
           </div>
+        </CardContent>
+      </Card>
 
-          {variants.length > 0 && (
-            <div className="space-y-3 border-t border-border pt-4">
+      {variants.length > 0 && (
+        <Card className="arena-card">
+          <CardContent className="py-5 space-y-3">
               <h2 className="text-white font-medium text-sm">{t('customer.drawVoucherTitle')}</h2>
               {drawError && <p className="text-status-danger text-sm">{drawError}</p>}
               {drawSuccess && <p className="text-status-success text-sm">{drawSuccess}</p>}
@@ -326,14 +334,13 @@ export default function MyAccountPage() {
                   </Button>
                 )}
               </div>
-            </div>
-          )}
+          </CardContent>
+        </Card>
+      )}
 
-          <Button type="button" variant="outline" className="w-full" onClick={handleLogout}>
-            {t('customer.logout')}
-          </Button>
-        </CardContent>
-      </Card>
+      <Button type="button" variant="outline" className="w-full" onClick={handleLogout}>
+        {t('customer.logout')}
+      </Button>
     </div>
   )
 }
