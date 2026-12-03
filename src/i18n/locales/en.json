@@ -940,7 +940,13 @@
     "selectTier": "Choose a discount",
     "tierOption": "{{percent}}% off ({{points}} points)",
     "pointsNeeded": "Points needed: {{points}} (you have {{available}})",
-    "notEnoughPoints": "You don't have enough points for this redemption."
+    "notEnoughPoints": "You don't have enough points for this redemption.",
+    "buyTicket": "Buy a ticket",
+    "digitalServices": "Digital & online services",
+    "showQr": "Show QR code",
+    "editProfile": "Edit profile",
+    "editPhoneTitle": "Edit phone number",
+    "emailReadOnlyNote": "Email can't be changed here yet."
   },
   "loyalty": {
     "title": "Loyalty program",

@@ -940,7 +940,13 @@
     "selectTier": "Vyberte zľavu",
     "tierOption": "{{percent}} % zľava ({{points}} bodov)",
     "pointsNeeded": "Potrebné body: {{points}} (máte {{available}})",
-    "notEnoughPoints": "Nemáte dosť bodov na toto uplatnenie."
+    "notEnoughPoints": "Nemáte dosť bodov na toto uplatnenie.",
+    "buyTicket": "Kúpiť lístok",
+    "digitalServices": "Digitálne a online služby",
+    "showQr": "Zobraziť QR kód",
+    "editProfile": "Upraviť údaje",
+    "editPhoneTitle": "Upraviť telefónne číslo",
+    "emailReadOnlyNote": "E-mail nateraz nie je možné zmeniť tu."
   },
   "loyalty": {
     "title": "Odmeňovací systém",

@@ -92,10 +92,26 @@ export default function App() {
     location.pathname.startsWith('/treningy/kognitivny-tv') ||
     (['/turnaje', '/rozvrh'].includes(location.pathname) && new URLSearchParams(location.search).get('display') === 'tv')
 
+  // The signed-in customer's own "Môj účet" hub — unlike a TV screen, the
+  // normal header (logo/language switcher/account menu) stays, but the
+  // page itself is a fixed-height, no-scroll screen (per explicit product
+  // request), so <main> has to be sized to exactly whatever's left under
+  // the header rather than growing with its content the way every other
+  // page here does.
+  const isFixedHeightPage = location.pathname === '/moj-ucet'
+
   return (
-    <div className={isTvScreen ? 'h-screen overflow-hidden' : 'min-h-screen'}>
+    <div
+      className={
+        isTvScreen
+          ? 'h-screen overflow-hidden'
+          : isFixedHeightPage
+            ? 'h-[100dvh] overflow-hidden flex flex-col'
+            : 'min-h-screen'
+      }
+    >
       {!isTvScreen && (
-        <header className="border-b border-border relative z-20">
+        <header className={`border-b border-border relative z-20 ${isFixedHeightPage ? 'shrink-0' : ''}`}>
           <div className="content-container flex items-center justify-between py-3 gap-3">
             <Link to="/" className="flex items-center gap-2 font-semibold text-white">
               <img src="/icon-192.png" alt="" className="w-7 h-7 rounded-md" />
@@ -109,7 +125,7 @@ export default function App() {
         </header>
       )}
 
-      <main className={isTvScreen ? 'h-full' : undefined}>
+      <main className={isTvScreen ? 'h-full' : isFixedHeightPage ? 'flex-1 min-h-0 overflow-hidden' : undefined}>
         <Routes>
           <Route path="/" element={<HubHomePage />} />
           <Route path="/book" element={<BookingPage />} />
@@ -310,7 +326,7 @@ export default function App() {
         </Routes>
       </main>
 
-      {!isTvScreen && <Footer />}
+      {!isTvScreen && !isFixedHeightPage && <Footer />}
     </div>
   )
 }
