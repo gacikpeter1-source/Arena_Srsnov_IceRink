@@ -9,7 +9,6 @@ import { useClubData } from '@/hooks/useClubData'
 import { fetchKioskProducts } from '@/lib/kiosk'
 import { addLoyaltyPoints, redeemLoyaltyPoints, topUpCredit, drawCreditVoucherAsStaff } from '@/lib/loyalty'
 import { KioskProduct, KioskVariant } from '@/types'
-import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -73,22 +72,27 @@ function getInsufficientDetails(err: unknown): { balance: number; needed: number
   return null
 }
 
-function MenuTile({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
+// The house tile pattern established on MyAccountPage.tsx (see CLAUDE.md's
+// "MyAccountPage's look is the new default design language" note) — a
+// plain full-width row, no grey card background, just a border that lights
+// up on hover/focus. Copied rather than imported since MyAccountPage.tsx
+// doesn't export it; keep the two in sync if that component changes.
+function HubTile({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="flex flex-col items-center justify-center gap-2.5 rounded-2xl bg-background-card border border-border p-6 hover:border-primary transition-colors"
+      className="flex-1 flex items-center gap-3 rounded-xl border border-border px-4 py-3.5 hover:border-primary transition-colors text-left"
     >
-      <div className="h-12 w-12 rounded-2xl bg-background-dark flex items-center justify-center text-primary">{icon}</div>
-      <p className="font-extrabold text-center text-sm">{label}</p>
+      <div className="text-primary">{icon}</div>
+      <p className="text-white font-semibold text-sm">{label}</p>
     </button>
   )
 }
 
 function BackLink({ onClick, label }: { onClick: () => void; label: string }) {
   return (
-    <button type="button" onClick={onClick} className="flex items-center gap-1.5 text-text-muted text-sm">
+    <button type="button" onClick={onClick} className="flex items-center gap-1.5 text-text-muted text-sm hover:text-primary transition-colors">
       <ChevronLeft className="h-4 w-4" /> {label}
     </button>
   )
@@ -99,9 +103,9 @@ function ModeButton({ onClick, title, hint }: { onClick: () => void; title: stri
     <button
       type="button"
       onClick={onClick}
-      className="w-full text-left rounded-lg border-2 border-border bg-background-dark px-4 py-3.5 hover:border-primary transition-colors"
+      className="w-full text-left rounded-xl border border-border px-4 py-3.5 hover:border-primary transition-colors"
     >
-      <p className="text-white font-bold text-sm">{title}</p>
+      <p className="text-white font-semibold text-sm">{title}</p>
       <p className="text-text-muted text-xs mt-0.5">{hint}</p>
     </button>
   )
@@ -164,6 +168,13 @@ function Stepper({
  * to call directly — this page only decides WHAT to call and with what
  * amount, computed from the two configs set on that page
  * (earnPointsPerTicket / redemptionFixed / redemptionPercentTiers).
+ *
+ * Visual design deliberately follows the customer-facing house style (see
+ * CLAUDE.md's "MyAccountPage's look is the new default design language"
+ * note) rather than the older `.arena-card` admin look — an explicit,
+ * requested exception to that section's general "don't retroactively
+ * reskin existing admin pages" guidance: no grey panels, `HubTile`-style
+ * bordered rows for menus, borders instead of filled boxes for summaries.
  *
  * Three top-level functions:
  * - "Pripísať body za vstupenky" — the stepper counts TICKETS sold, not
@@ -372,376 +383,358 @@ export default function DigitalCashRegisterPage() {
       <h1 className="text-white text-xl font-bold">{t('cashRegister.title')}</h1>
 
       {step === 'menu' && (
-        <div className="grid grid-cols-2 gap-3">
-          <MenuTile icon={<PlusCircle className="h-6 w-6" />} label={t('cashRegister.menuEarn')} onClick={() => setStep('earnForm')} />
-          <MenuTile icon={<Percent className="h-6 w-6" />} label={t('cashRegister.menuRedeem')} onClick={() => setStep('redeemForm')} />
-          <MenuTile icon={<Wallet className="h-6 w-6" />} label={t('cashRegister.menuCredit')} onClick={() => setStep('creditMenu')} />
+        <div className="flex flex-col gap-2">
+          <HubTile icon={<PlusCircle className="h-5 w-5" />} label={t('cashRegister.menuEarn')} onClick={() => setStep('earnForm')} />
+          <HubTile icon={<Percent className="h-5 w-5" />} label={t('cashRegister.menuRedeem')} onClick={() => setStep('redeemForm')} />
+          <HubTile icon={<Wallet className="h-5 w-5" />} label={t('cashRegister.menuCredit')} onClick={() => setStep('creditMenu')} />
         </div>
       )}
 
       {step === 'creditMenu' && (
         <div className="space-y-4">
           <BackLink onClick={() => setStep('menu')} label={t('cashRegister.back')} />
-          <div className="grid grid-cols-2 gap-3">
-            <MenuTile icon={<Wallet className="h-6 w-6" />} label={t('cashRegister.creditTopUp')} onClick={() => setStep('creditTopUpForm')} />
-            <MenuTile icon={<Wallet className="h-6 w-6" />} label={t('cashRegister.creditUse')} onClick={() => setStep('creditUseForm')} />
+          <div className="flex flex-col gap-2">
+            <HubTile icon={<Wallet className="h-5 w-5" />} label={t('cashRegister.creditTopUp')} onClick={() => setStep('creditTopUpForm')} />
+            <HubTile icon={<Wallet className="h-5 w-5" />} label={t('cashRegister.creditUse')} onClick={() => setStep('creditUseForm')} />
           </div>
         </div>
       )}
 
       {step === 'earnForm' && (
-        <Card className="arena-card">
-          <CardContent className="py-5 space-y-4">
-            <BackLink onClick={() => setStep('menu')} label={t('cashRegister.back')} />
-            {!earnPointsPerTicket ? (
-              <p className="text-status-danger text-sm">{t('cashRegister.earnNotConfigured')}</p>
-            ) : (
-              <>
-                <p className="text-text-secondary text-sm text-center">{t('cashRegister.ticketCount')}</p>
-                <Stepper
-                  value={ticketCount}
-                  onDec={() => setTicketCount((n) => Math.max(0, n - 1))}
-                  onInc={() => setTicketCount((n) => n + 1)}
-                  label={ticketWord(ticketCount)}
-                  decLabel={t('cashRegister.decreaseTicket')}
-                  incLabel={t('cashRegister.increaseTicket')}
-                />
-                <p className="text-center text-primary font-bold text-sm">{t('cashRegister.earnPreview', { points: earnPreviewPoints })}</p>
-                <Button
-                  type="button"
-                  disabled={earnPreviewPoints <= 0}
-                  onClick={() => goToScan({ kind: 'earn', points: earnPreviewPoints }, 'earnForm')}
-                  className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
-                >
-                  {t('cashRegister.continueButton')}
-                </Button>
-              </>
-            )}
-          </CardContent>
-        </Card>
+        <div className="space-y-4">
+          <BackLink onClick={() => setStep('menu')} label={t('cashRegister.back')} />
+          {!earnPointsPerTicket ? (
+            <p className="text-status-danger text-sm">{t('cashRegister.earnNotConfigured')}</p>
+          ) : (
+            <>
+              <p className="text-text-secondary text-sm text-center">{t('cashRegister.ticketCount')}</p>
+              <Stepper
+                value={ticketCount}
+                onDec={() => setTicketCount((n) => Math.max(0, n - 1))}
+                onInc={() => setTicketCount((n) => n + 1)}
+                label={ticketWord(ticketCount)}
+                decLabel={t('cashRegister.decreaseTicket')}
+                incLabel={t('cashRegister.increaseTicket')}
+              />
+              <p className="text-center text-primary font-bold text-sm">{t('cashRegister.earnPreview', { points: earnPreviewPoints })}</p>
+              <Button
+                type="button"
+                disabled={earnPreviewPoints <= 0}
+                onClick={() => goToScan({ kind: 'earn', points: earnPreviewPoints }, 'earnForm')}
+                className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+              >
+                {t('cashRegister.continueButton')}
+              </Button>
+            </>
+          )}
+        </div>
       )}
 
       {step === 'redeemForm' && (
-        <Card className="arena-card">
-          <CardContent className="py-5 space-y-3">
-            <BackLink onClick={() => setStep('menu')} label={t('cashRegister.back')} />
-            {!redemptionFixed && redemptionPercentTiers.length === 0 ? (
-              <p className="text-status-danger text-sm">{t('cashRegister.redeemNotConfigured')}</p>
-            ) : (
-              <>
-                <p className="text-text-secondary text-sm">{t('cashRegister.redeemHint')}</p>
-                {redemptionPercentTiers.length > 0 && (
-                  <ModeButton
-                    onClick={() => setStep('redeemPercentForm')}
-                    title={t('cashRegister.redeemModePercent')}
-                    hint={t('cashRegister.redeemModePercentHint')}
-                  />
-                )}
-                {redemptionFixed && (
-                  <ModeButton
-                    onClick={() => setStep('redeemFixedForm')}
-                    title={t('cashRegister.redeemModeFixed', { points: redemptionFixed.pointsPerTicket })}
-                    hint={t('cashRegister.redeemModeFixedHint')}
-                  />
-                )}
-              </>
-            )}
-          </CardContent>
-        </Card>
+        <div className="space-y-3">
+          <BackLink onClick={() => setStep('menu')} label={t('cashRegister.back')} />
+          {!redemptionFixed && redemptionPercentTiers.length === 0 ? (
+            <p className="text-status-danger text-sm">{t('cashRegister.redeemNotConfigured')}</p>
+          ) : (
+            <>
+              <p className="text-text-secondary text-sm">{t('cashRegister.redeemHint')}</p>
+              {redemptionPercentTiers.length > 0 && (
+                <ModeButton
+                  onClick={() => setStep('redeemPercentForm')}
+                  title={t('cashRegister.redeemModePercent')}
+                  hint={t('cashRegister.redeemModePercentHint')}
+                />
+              )}
+              {redemptionFixed && (
+                <ModeButton
+                  onClick={() => setStep('redeemFixedForm')}
+                  title={t('cashRegister.redeemModeFixed', { points: redemptionFixed.pointsPerTicket })}
+                  hint={t('cashRegister.redeemModeFixedHint')}
+                />
+              )}
+            </>
+          )}
+        </div>
       )}
 
       {step === 'redeemPercentForm' && (
-        <Card className="arena-card">
-          <CardContent className="py-5 space-y-4">
-            <BackLink onClick={() => setStep('redeemForm')} label={t('cashRegister.back')} />
-            <div>
-              <h2 className="text-white font-bold text-base">{t('cashRegister.redeemModePercent')}</h2>
-              <p className="text-text-secondary text-sm mt-1">{t('cashRegister.redeemPercentHint')}</p>
+        <div className="space-y-4">
+          <BackLink onClick={() => setStep('redeemForm')} label={t('cashRegister.back')} />
+          <div>
+            <h2 className="text-white font-semibold text-base">{t('cashRegister.redeemModePercent')}</h2>
+            <p className="text-text-secondary text-sm mt-1">{t('cashRegister.redeemPercentHint')}</p>
+          </div>
+          <div>
+            <Label className="text-white">{t('cashRegister.selectTier')}</Label>
+            <div className="flex flex-wrap gap-2 mt-1.5">
+              {redemptionPercentTiers.map((tr) => {
+                const active = selectedTierPercent === tr.percent.toString()
+                return (
+                  <button
+                    key={tr.percent}
+                    type="button"
+                    onClick={() => setSelectedTierPercent(tr.percent.toString())}
+                    className={`px-3.5 py-2 rounded-full text-xs font-bold border transition-colors ${
+                      active ? 'bg-primary text-primary-foreground border-primary' : 'text-text-secondary border-border hover:border-primary'
+                    }`}
+                  >
+                    {t('cashRegister.tierOption', { percent: tr.percent, points: tr.points })}
+                  </button>
+                )
+              })}
             </div>
-            <div>
-              <Label className="text-white">{t('cashRegister.selectTier')}</Label>
-              <div className="flex flex-wrap gap-2 mt-1.5">
-                {redemptionPercentTiers.map((tr) => {
-                  const active = selectedTierPercent === tr.percent.toString()
-                  return (
-                    <button
-                      key={tr.percent}
-                      type="button"
-                      onClick={() => setSelectedTierPercent(tr.percent.toString())}
-                      className={`px-3.5 py-2 rounded-full text-xs font-bold border-2 transition-colors ${
-                        active ? 'bg-primary text-primary-foreground border-primary' : 'bg-background-dark text-white border-border'
-                      }`}
-                    >
-                      {t('cashRegister.tierOption', { percent: tr.percent, points: tr.points })}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-            <div className="h-px bg-border" />
-            <p className="text-text-secondary text-sm text-center">{t('cashRegister.redeemTicketCountLabel')}</p>
-            <Stepper
-              value={redeemPercentTickets}
-              onDec={() => setRedeemPercentTickets((n) => Math.max(0, n - 1))}
-              onInc={() => setRedeemPercentTickets((n) => n + 1)}
-              label={ticketWord(redeemPercentTickets)}
-              decLabel={t('cashRegister.decreaseTicket')}
-              incLabel={t('cashRegister.increaseTicket')}
-            />
-            <div className="flex items-center justify-between bg-background-dark rounded-md px-3.5 py-2.5">
-              <span className="text-text-secondary text-sm">{t('cashRegister.redeemPercentDeductLabel')}</span>
-              <span className="text-primary font-extrabold text-lg">
-                {selectedTier ? `${selectedTier.points} ${t('cashRegister.insufficientPointsUnit')}` : t('cashRegister.selectTierPlaceholder')}
-              </span>
-            </div>
-            <Button
-              type="button"
-              disabled={!selectedTier || redeemPercentTickets <= 0}
-              onClick={() => selectedTier && goToScan({ kind: 'redeem', points: selectedTier.points }, 'redeemPercentForm')}
-              className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
-            >
-              {t('cashRegister.continueButton')}
-            </Button>
-          </CardContent>
-        </Card>
+          </div>
+          <div className="h-px bg-border" />
+          <p className="text-text-secondary text-sm text-center">{t('cashRegister.redeemTicketCountLabel')}</p>
+          <Stepper
+            value={redeemPercentTickets}
+            onDec={() => setRedeemPercentTickets((n) => Math.max(0, n - 1))}
+            onInc={() => setRedeemPercentTickets((n) => n + 1)}
+            label={ticketWord(redeemPercentTickets)}
+            decLabel={t('cashRegister.decreaseTicket')}
+            incLabel={t('cashRegister.increaseTicket')}
+          />
+          <div className="flex items-center justify-between rounded-lg border border-border px-3.5 py-2.5">
+            <span className="text-text-secondary text-sm">{t('cashRegister.redeemPercentDeductLabel')}</span>
+            <span className="text-primary font-extrabold text-lg">
+              {selectedTier ? `${selectedTier.points} ${t('cashRegister.insufficientPointsUnit')}` : t('cashRegister.selectTierPlaceholder')}
+            </span>
+          </div>
+          <Button
+            type="button"
+            disabled={!selectedTier || redeemPercentTickets <= 0}
+            onClick={() => selectedTier && goToScan({ kind: 'redeem', points: selectedTier.points }, 'redeemPercentForm')}
+            className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+          >
+            {t('cashRegister.continueButton')}
+          </Button>
+        </div>
       )}
 
       {step === 'redeemFixedForm' && redemptionFixed && (
-        <Card className="arena-card">
-          <CardContent className="py-5 space-y-4">
-            <BackLink onClick={() => setStep('redeemForm')} label={t('cashRegister.back')} />
-            <div>
-              <h2 className="text-white font-bold text-base">{t('cashRegister.redeemModeFixed', { points: redemptionFixed.pointsPerTicket })}</h2>
-              <p className="text-text-secondary text-sm mt-1">{t('cashRegister.redeemFixedHint')}</p>
-            </div>
-            <p className="text-text-secondary text-sm text-center">{t('cashRegister.redeemFixedTicketLabel')}</p>
-            <Stepper
-              value={redeemFixedTickets}
-              onDec={() => setRedeemFixedTickets((n) => Math.max(0, n - 1))}
-              onInc={() => setRedeemFixedTickets((n) => n + 1)}
-              label={ticketWord(redeemFixedTickets)}
-              decLabel={t('cashRegister.decreaseTicket')}
-              incLabel={t('cashRegister.increaseTicket')}
-            />
-            <p className="text-center text-primary font-bold text-sm">{t('cashRegister.redeemPreview', { points: redeemFixedPreviewPoints })}</p>
-            <Button
-              type="button"
-              disabled={redeemFixedPreviewPoints <= 0}
-              onClick={() => goToScan({ kind: 'redeem', points: redeemFixedPreviewPoints }, 'redeemFixedForm')}
-              className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
-            >
-              {t('cashRegister.continueButton')}
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="space-y-4">
+          <BackLink onClick={() => setStep('redeemForm')} label={t('cashRegister.back')} />
+          <div>
+            <h2 className="text-white font-semibold text-base">{t('cashRegister.redeemModeFixed', { points: redemptionFixed.pointsPerTicket })}</h2>
+            <p className="text-text-secondary text-sm mt-1">{t('cashRegister.redeemFixedHint')}</p>
+          </div>
+          <p className="text-text-secondary text-sm text-center">{t('cashRegister.redeemFixedTicketLabel')}</p>
+          <Stepper
+            value={redeemFixedTickets}
+            onDec={() => setRedeemFixedTickets((n) => Math.max(0, n - 1))}
+            onInc={() => setRedeemFixedTickets((n) => n + 1)}
+            label={ticketWord(redeemFixedTickets)}
+            decLabel={t('cashRegister.decreaseTicket')}
+            incLabel={t('cashRegister.increaseTicket')}
+          />
+          <p className="text-center text-primary font-bold text-sm">{t('cashRegister.redeemPreview', { points: redeemFixedPreviewPoints })}</p>
+          <Button
+            type="button"
+            disabled={redeemFixedPreviewPoints <= 0}
+            onClick={() => goToScan({ kind: 'redeem', points: redeemFixedPreviewPoints }, 'redeemFixedForm')}
+            className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+          >
+            {t('cashRegister.continueButton')}
+          </Button>
+        </div>
       )}
 
       {step === 'creditTopUpForm' && (
-        <Card className="arena-card">
-          <CardContent className="py-5 space-y-4">
-            <BackLink onClick={() => setStep('creditMenu')} label={t('cashRegister.back')} />
-            <p className="text-text-secondary text-sm">{t('cashRegister.creditTopUpHint', { step: CREDIT_TOP_UP_STEP })}</p>
-            <Stepper
-              value={creditAmount}
-              displayValue={`${creditAmount} €`}
-              onDec={() => setCreditAmount((n) => Math.max(0, n - CREDIT_TOP_UP_STEP))}
-              onInc={() => setCreditAmount((n) => n + CREDIT_TOP_UP_STEP)}
-              label={t('cashRegister.creditLabelBelow')}
-              decLabel={t('cashRegister.decreaseCredit')}
-              incLabel={t('cashRegister.increaseCredit')}
-            />
-            <Button
-              type="button"
-              disabled={creditAmount <= 0}
-              onClick={() => goToScan({ kind: 'creditTopUp', amount: creditAmount }, 'creditTopUpForm')}
-              className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
-            >
-              {t('cashRegister.continueButton')}
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="space-y-4">
+          <BackLink onClick={() => setStep('creditMenu')} label={t('cashRegister.back')} />
+          <p className="text-text-secondary text-sm">{t('cashRegister.creditTopUpHint', { step: CREDIT_TOP_UP_STEP })}</p>
+          <Stepper
+            value={creditAmount}
+            displayValue={`${creditAmount} €`}
+            onDec={() => setCreditAmount((n) => Math.max(0, n - CREDIT_TOP_UP_STEP))}
+            onInc={() => setCreditAmount((n) => n + CREDIT_TOP_UP_STEP)}
+            label={t('cashRegister.creditLabelBelow')}
+            decLabel={t('cashRegister.decreaseCredit')}
+            incLabel={t('cashRegister.increaseCredit')}
+          />
+          <Button
+            type="button"
+            disabled={creditAmount <= 0}
+            onClick={() => goToScan({ kind: 'creditTopUp', amount: creditAmount }, 'creditTopUpForm')}
+            className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+          >
+            {t('cashRegister.continueButton')}
+          </Button>
+        </div>
       )}
 
       {step === 'creditUseForm' && (
-        <Card className="arena-card">
-          <CardContent className="py-5 space-y-4">
-            <BackLink onClick={() => setStep('creditMenu')} label={t('cashRegister.back')} />
-            {variants.length === 0 ? (
-              <p className="text-status-danger text-sm">{t('cashRegister.noProducts')}</p>
-            ) : (
-              <>
-                <div>
-                  <Label className="text-white">{t('cashRegister.creditUseVariant')}</Label>
-                  <p className="text-text-secondary text-xs mt-0.5 mb-2">{t('cashRegister.creditUseHint')}</p>
-                  <div className="space-y-2">
-                    {variants.map((v) => {
-                      const active = v.key === selectedVariantKey
-                      return (
-                        <button
-                          key={v.key}
-                          type="button"
-                          onClick={() => setSelectedVariantKey(v.key)}
-                          className={`w-full flex items-center gap-3 text-left rounded-md border-2 px-3.5 py-3 transition-colors ${
-                            active ? 'border-primary bg-primary/10' : 'border-border bg-background-dark'
-                          }`}
-                        >
-                          <span
-                            className={`h-5 w-5 min-w-[20px] rounded-full border-2 ${active ? 'border-primary bg-primary' : 'border-border'}`}
-                          />
-                          <span className="flex-1 text-white font-semibold text-sm">
-                            {v.productName} — {v.variant.name}
-                          </span>
-                          <span className="text-primary font-bold text-sm tabular-nums">{v.variant.price.toFixed(2)} €</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-                <div className="h-px bg-border" />
-                <div className="flex items-center justify-between">
-                  <span className="text-text-secondary text-sm">{t('cashRegister.quantity')}</span>
-                  <div className="flex items-center gap-4">
-                    <button
-                      type="button"
-                      aria-label={t('cashRegister.decreaseQuantity')}
-                      onClick={() => setCreditQuantity((n) => Math.max(1, n - 1))}
-                      className="h-10 w-10 rounded-full border-2 border-border flex items-center justify-center text-lg font-semibold text-white"
-                    >
-                      −
-                    </button>
-                    <span className="text-xl font-extrabold text-white tabular-nums min-w-[24px] text-center">{creditQuantity}</span>
-                    <button
-                      type="button"
-                      aria-label={t('cashRegister.increaseQuantity')}
-                      onClick={() => setCreditQuantity((n) => n + 1)}
-                      className="h-10 w-10 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-lg font-semibold"
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between bg-background-dark rounded-md px-3.5 py-2.5">
-                  <span className="text-text-secondary text-sm">{t('cashRegister.creditUseTotalLabel')}</span>
-                  <span className="text-primary font-extrabold text-lg tabular-nums">{creditUseTotal.toFixed(2)} €</span>
-                </div>
-                <Button
-                  type="button"
-                  disabled={!selectedVariant || creditQuantity < 1}
-                  onClick={() =>
-                    selectedVariant &&
-                    goToScan(
-                      {
-                        kind: 'creditUse',
-                        kioskVariantId: selectedVariant.id,
-                        productName: variants.find((v) => v.key === selectedVariantKey)?.productName ?? '',
-                        variantName: selectedVariant.name,
-                        quantity: creditQuantity
-                      },
-                      'creditUseForm'
+        <div className="space-y-4">
+          <BackLink onClick={() => setStep('creditMenu')} label={t('cashRegister.back')} />
+          {variants.length === 0 ? (
+            <p className="text-status-danger text-sm">{t('cashRegister.noProducts')}</p>
+          ) : (
+            <>
+              <div>
+                <Label className="text-white">{t('cashRegister.creditUseVariant')}</Label>
+                <p className="text-text-secondary text-xs mt-0.5 mb-2">{t('cashRegister.creditUseHint')}</p>
+                <div className="space-y-2">
+                  {variants.map((v) => {
+                    const active = v.key === selectedVariantKey
+                    return (
+                      <button
+                        key={v.key}
+                        type="button"
+                        onClick={() => setSelectedVariantKey(v.key)}
+                        className={`w-full flex items-center gap-3 text-left rounded-xl border px-3.5 py-3 transition-colors ${
+                          active ? 'border-primary bg-primary/10' : 'border-border hover:border-primary'
+                        }`}
+                      >
+                        <span
+                          className={`h-5 w-5 min-w-[20px] rounded-full border-2 ${active ? 'border-primary bg-primary' : 'border-border'}`}
+                        />
+                        <span className="flex-1 text-white font-semibold text-sm">
+                          {v.productName} — {v.variant.name}
+                        </span>
+                        <span className="text-primary font-bold text-sm tabular-nums">{v.variant.price.toFixed(2)} €</span>
+                      </button>
                     )
-                  }
-                  className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
-                >
-                  {t('cashRegister.continueButton')}
-                </Button>
-              </>
-            )}
-          </CardContent>
-        </Card>
+                  })}
+                </div>
+              </div>
+              <div className="h-px bg-border" />
+              <div className="flex items-center justify-between">
+                <span className="text-text-secondary text-sm">{t('cashRegister.quantity')}</span>
+                <div className="flex items-center gap-4">
+                  <button
+                    type="button"
+                    aria-label={t('cashRegister.decreaseQuantity')}
+                    onClick={() => setCreditQuantity((n) => Math.max(1, n - 1))}
+                    className="h-10 w-10 rounded-full border-2 border-border flex items-center justify-center text-lg font-semibold text-white hover:border-primary transition-colors"
+                  >
+                    −
+                  </button>
+                  <span className="text-xl font-extrabold text-white tabular-nums min-w-[24px] text-center">{creditQuantity}</span>
+                  <button
+                    type="button"
+                    aria-label={t('cashRegister.increaseQuantity')}
+                    onClick={() => setCreditQuantity((n) => n + 1)}
+                    className="h-10 w-10 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-lg font-semibold"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+              <div className="flex items-center justify-between rounded-lg border border-border px-3.5 py-2.5">
+                <span className="text-text-secondary text-sm">{t('cashRegister.creditUseTotalLabel')}</span>
+                <span className="text-primary font-extrabold text-lg tabular-nums">{creditUseTotal.toFixed(2)} €</span>
+              </div>
+              <Button
+                type="button"
+                disabled={!selectedVariant || creditQuantity < 1}
+                onClick={() =>
+                  selectedVariant &&
+                  goToScan(
+                    {
+                      kind: 'creditUse',
+                      kioskVariantId: selectedVariant.id,
+                      productName: variants.find((v) => v.key === selectedVariantKey)?.productName ?? '',
+                      variantName: selectedVariant.name,
+                      quantity: creditQuantity
+                    },
+                    'creditUseForm'
+                  )
+                }
+                className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+              >
+                {t('cashRegister.continueButton')}
+              </Button>
+            </>
+          )}
+        </div>
       )}
 
       {step === 'scan' && pendingAction && (
-        <Card className="arena-card">
-          <CardContent className="py-5 space-y-4">
-            <BackLink onClick={() => setStep(returnStep)} label={t('cashRegister.back')} />
-            <p className="text-white font-medium text-sm">
-              {pendingAction.kind === 'earn' && t('cashRegister.confirmSummaryEarn', { points: pendingAction.points })}
-              {pendingAction.kind === 'redeem' && t('cashRegister.confirmSummaryRedeem', { points: pendingAction.points })}
-              {pendingAction.kind === 'creditTopUp' && t('cashRegister.confirmSummaryCreditTopUp', { amount: pendingAction.amount.toFixed(2) })}
-              {pendingAction.kind === 'creditUse' &&
-                t('cashRegister.confirmSummaryCreditUse', {
-                  count: pendingAction.quantity,
-                  productName: pendingAction.productName,
-                  variantName: pendingAction.variantName
-                })}
-            </p>
-            <p className="text-text-secondary text-sm">{t('cashRegister.scanPrompt')}</p>
-            {error && <p className="text-status-danger text-sm">{error}</p>}
-            {cameraError ? (
-              <p className="text-status-danger text-sm">{t('loyalty.cameraError')}</p>
-            ) : (
-              <div className="aspect-square w-full max-w-xs mx-auto overflow-hidden rounded-md bg-background-dark">
-                <video ref={videoRef} className="w-full h-full object-cover" muted playsInline />
-              </div>
-            )}
-            <div>
-              <Label htmlFor="manualNumber" className="text-white">{t('loyalty.manualNumber')}</Label>
-              <Input
-                id="manualNumber"
-                value={manualNumber}
-                onChange={(e) => {
-                  setManualNumber(e.target.value)
-                  setCustomerNumber('')
-                }}
-                className="bg-background-dark border-border text-white"
-                placeholder="00000000"
-              />
+        <div className="space-y-4">
+          <BackLink onClick={() => setStep(returnStep)} label={t('cashRegister.back')} />
+          <p className="text-white font-medium text-sm">
+            {pendingAction.kind === 'earn' && t('cashRegister.confirmSummaryEarn', { points: pendingAction.points })}
+            {pendingAction.kind === 'redeem' && t('cashRegister.confirmSummaryRedeem', { points: pendingAction.points })}
+            {pendingAction.kind === 'creditTopUp' && t('cashRegister.confirmSummaryCreditTopUp', { amount: pendingAction.amount.toFixed(2) })}
+            {pendingAction.kind === 'creditUse' &&
+              t('cashRegister.confirmSummaryCreditUse', {
+                count: pendingAction.quantity,
+                productName: pendingAction.productName,
+                variantName: pendingAction.variantName
+              })}
+          </p>
+          <p className="text-text-secondary text-sm">{t('cashRegister.scanPrompt')}</p>
+          {error && <p className="text-status-danger text-sm">{error}</p>}
+          {cameraError ? (
+            <p className="text-status-danger text-sm">{t('loyalty.cameraError')}</p>
+          ) : (
+            <div className="aspect-square w-full max-w-xs mx-auto overflow-hidden rounded-xl border border-border bg-background-darkest">
+              <video ref={videoRef} className="w-full h-full object-cover" muted playsInline />
             </div>
-            {activeNumber && <p className="text-text-secondary text-sm">{t('loyalty.selectedCustomer', { number: activeNumber })}</p>}
-            <Button
-              type="button"
-              disabled={!activeNumber || submitting}
-              onClick={handleConfirm}
-              className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
-            >
-              {submitting ? t('common.saving') : t('cashRegister.confirmButton')}
-            </Button>
-          </CardContent>
-        </Card>
+          )}
+          <div>
+            <Label htmlFor="manualNumber" className="text-white">{t('loyalty.manualNumber')}</Label>
+            <Input
+              id="manualNumber"
+              value={manualNumber}
+              onChange={(e) => {
+                setManualNumber(e.target.value)
+                setCustomerNumber('')
+              }}
+              className="bg-background-dark border-border text-white"
+              placeholder="00000000"
+            />
+          </div>
+          {activeNumber && <p className="text-text-secondary text-sm">{t('loyalty.selectedCustomer', { number: activeNumber })}</p>}
+          <Button
+            type="button"
+            disabled={!activeNumber || submitting}
+            onClick={handleConfirm}
+            className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+          >
+            {submitting ? t('common.saving') : t('cashRegister.confirmButton')}
+          </Button>
+        </div>
       )}
 
       {step === 'insufficient' && insufficient && (
-        <Card className="arena-card border-status-danger">
-          <CardContent className="py-6 space-y-4 text-center">
-            <div className="mx-auto h-16 w-16 rounded-full bg-status-danger/15 flex items-center justify-center">
-              <AlertCircle className="h-8 w-8 text-status-danger" />
-            </div>
-            <h2 className="text-status-danger font-bold text-lg">{t('cashRegister.insufficientTitle')}</h2>
-            <p className="text-text-secondary text-sm">
-              {insufficient.unit === 'points' ? t('cashRegister.insufficientPointsMessage') : t('cashRegister.insufficientCreditMessage')}
-            </p>
-            <p className="text-sm text-text-secondary">
-              {t('cashRegister.insufficientBalanceLine', {
-                balance:
-                  insufficient.unit === 'points'
-                    ? `${insufficient.balance} ${t('cashRegister.insufficientPointsUnit')}`
-                    : `${insufficient.balance.toFixed(2)} ${t('cashRegister.insufficientCreditUnit')}`
-              })}
-              <br />
-              {t('cashRegister.insufficientNeededLine', {
-                needed:
-                  insufficient.unit === 'points'
-                    ? `${insufficient.needed} ${t('cashRegister.insufficientPointsUnit')}`
-                    : `${insufficient.needed.toFixed(2)} ${t('cashRegister.insufficientCreditUnit')}`
-              })}
-            </p>
-            <Button type="button" onClick={resetAll} className="w-full bg-status-danger hover:bg-status-danger/90 text-white">
-              OK
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="space-y-4 text-center rounded-xl border border-status-danger px-5 py-6">
+          <div className="mx-auto h-16 w-16 rounded-full bg-status-danger/15 flex items-center justify-center">
+            <AlertCircle className="h-8 w-8 text-status-danger" />
+          </div>
+          <h2 className="text-status-danger font-bold text-lg">{t('cashRegister.insufficientTitle')}</h2>
+          <p className="text-text-secondary text-sm">
+            {insufficient.unit === 'points' ? t('cashRegister.insufficientPointsMessage') : t('cashRegister.insufficientCreditMessage')}
+          </p>
+          <p className="text-sm text-text-secondary">
+            {t('cashRegister.insufficientBalanceLine', {
+              balance:
+                insufficient.unit === 'points'
+                  ? `${insufficient.balance} ${t('cashRegister.insufficientPointsUnit')}`
+                  : `${insufficient.balance.toFixed(2)} ${t('cashRegister.insufficientCreditUnit')}`
+            })}
+            <br />
+            {t('cashRegister.insufficientNeededLine', {
+              needed:
+                insufficient.unit === 'points'
+                  ? `${insufficient.needed} ${t('cashRegister.insufficientPointsUnit')}`
+                  : `${insufficient.needed.toFixed(2)} ${t('cashRegister.insufficientCreditUnit')}`
+            })}
+          </p>
+          <Button type="button" onClick={resetAll} className="w-full bg-status-danger hover:bg-status-danger/90 text-white">
+            OK
+          </Button>
+        </div>
       )}
 
       {step === 'result' && (
-        <Card className="arena-card">
-          <CardContent className="py-5 space-y-2 text-center">
-            <p className="text-status-success font-medium">{result}</p>
-            <p className="text-text-muted text-xs">{t('cashRegister.resultAutoReturnHint')}</p>
-            <Button type="button" onClick={resetAll} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground mt-2">
-              {t('cashRegister.newTransaction')}
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="space-y-2 text-center rounded-xl border border-border px-5 py-5">
+          <p className="text-status-success font-medium">{result}</p>
+          <p className="text-text-muted text-xs">{t('cashRegister.resultAutoReturnHint')}</p>
+          <Button type="button" onClick={resetAll} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground mt-2">
+            {t('cashRegister.newTransaction')}
+          </Button>
+        </div>
       )}
     </div>
   )
