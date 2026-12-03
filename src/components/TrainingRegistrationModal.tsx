@@ -172,7 +172,7 @@ export default function TrainingRegistrationModal({ isOpen, onClose, club, sessi
       : 'trainingRegistration.waitlistNotice'
     return (
       <Dialog open={isOpen} onOpenChange={handleClose}>
-        <DialogContent className="bg-background-card max-w-md">
+        <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-white text-center text-2xl">{t(titleKey)}</DialogTitle>
           </DialogHeader>
@@ -187,7 +187,7 @@ export default function TrainingRegistrationModal({ isOpen, onClose, club, sessi
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
-      <DialogContent className="bg-background-card max-w-md">
+      <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="text-white text-lg">
             {bundle ? bundle.title : series ? series.title : t('trainingRegistration.title')}

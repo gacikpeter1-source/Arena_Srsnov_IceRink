@@ -192,7 +192,7 @@ export default function RinkScheduleEditModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="bg-background-card max-w-lg">
+      <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle className="text-white text-xl">{t('rinkSchedule.editEntry')}</DialogTitle>
         </DialogHeader>

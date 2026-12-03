@@ -108,7 +108,7 @@ export default function TrainerRosterModal({ isOpen, onClose, trainerId, session
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="bg-background-card max-w-lg max-h-[80vh] overflow-y-auto">
+      <DialogContent className="max-w-lg max-h-[80vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="text-white">
             {bundle ? bundle.title : t('trainerRoster.title')} — {session.date} {session.startTime}

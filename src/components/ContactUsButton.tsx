@@ -28,7 +28,7 @@ export default function ContactUsButton({ club }: ContactUsButtonProps) {
       </button>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="bg-background-card max-w-sm">
+        <DialogContent className="max-w-sm">
           <DialogHeader>
             <DialogTitle className="text-white">{club.name}</DialogTitle>
           </DialogHeader>

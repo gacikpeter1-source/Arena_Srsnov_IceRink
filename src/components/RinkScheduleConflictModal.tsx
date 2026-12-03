@@ -29,7 +29,7 @@ export default function RinkScheduleConflictModal({ conflicts, onResolve, onCanc
   const { t } = useTranslation()
   return (
     <Dialog open onOpenChange={(open) => !open && onCancel()}>
-      <DialogContent className="bg-background-card max-w-lg">
+      <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle className="text-white text-xl">{t('rinkSchedule.conflictTitle')}</DialogTitle>
         </DialogHeader>

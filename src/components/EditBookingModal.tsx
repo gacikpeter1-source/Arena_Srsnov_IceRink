@@ -51,7 +51,7 @@ export default function EditBookingModal({ booking, onClose, onSaved }: EditBook
 
   return (
     <Dialog open={Boolean(booking)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="bg-background-card max-w-md">
+      <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="text-white text-xl">{t('admin.editReservation')}</DialogTitle>
         </DialogHeader>

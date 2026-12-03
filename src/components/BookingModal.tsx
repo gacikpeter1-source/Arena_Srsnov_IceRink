@@ -209,7 +209,7 @@ export default function BookingModal({
 
     return (
       <Dialog open={isOpen} onOpenChange={handleClose}>
-        <DialogContent className="bg-background-card max-w-md">
+        <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-white text-center text-2xl">{t('booking.seriesConfirmed')}</DialogTitle>
           </DialogHeader>
@@ -253,7 +253,7 @@ export default function BookingModal({
   if (result) {
     return (
       <Dialog open={isOpen} onOpenChange={handleClose}>
-        <DialogContent className="bg-background-card max-w-md">
+        <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-white text-center text-2xl">{t('booking.pendingTitle')}</DialogTitle>
           </DialogHeader>
@@ -281,7 +281,7 @@ export default function BookingModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
-      <DialogContent className="bg-background-card max-w-md">
+      <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="text-white text-xl">{t('booking.bookZone', { zone: localizedName(zone, i18n.language) })}</DialogTitle>
           <div className="text-text-muted text-sm mt-2">

@@ -5252,6 +5252,19 @@ older card/panel look to group columns).
   `Dialog` popup, rather than permanently occupying screen space. Default
   to this for anything that isn't the one or two things a screen is
   actually *for*.
+- **Popups are black too, not grey.** `DialogContent`'s own base class
+  (`src/components/ui/dialog.tsx`) was switched from `bg-background-card`
+  to `bg-background-darkest` per explicit follow-up request, once this
+  same look landed on `MyAccountPage.tsx`'s own popups (QR, buy-ticket,
+  account details) — every `Dialog` in the app (admin tools included)
+  now opens on the same black background with a thin `border-border`
+  line, matching the main screen rather than standing out as a separate
+  grey panel. A handful of call sites had their own `className="bg-
+  background-card ..."` override on `DialogContent` (left over from
+  before this page's redesign, when grey popups were still the norm) —
+  those were stripped so they inherit the new black default; a brand new
+  dialog should likewise never re-add `bg-background-card` to its own
+  `DialogContent`.
 - **Fixed-height, no-scroll screens are a named pattern, not a hack.**
   `App.tsx`'s `isFixedHeightPage` flag (currently just `/moj-ucet`) is
   the general mechanism for "this one screen should fit exactly under the
