@@ -927,6 +927,8 @@
     "quantity": "Počet kusov",
     "totalPrice": "Spolu: {{amount}} €",
     "drawButton": "Vybrať z kreditu",
+    "drawButtonPoints": "Uplatniť body",
+    "drawButtonPointsAndCredit": "Uplatniť body a doplatiť z kreditu",
     "drawing": "Vytvára sa...",
     "drawSuccess": "Vybrali ste {{count}} vstupeniek. Poslali sme ich na {{email}} ako PDF s QR kódmi.",
     "drawError": "Výmenu sa nepodarilo vykonať. Skúste to znova.",

@@ -927,6 +927,8 @@
     "quantity": "Quantity",
     "totalPrice": "Total: {{amount}} €",
     "drawButton": "Draw from credit",
+    "drawButtonPoints": "Redeem points",
+    "drawButtonPointsAndCredit": "Redeem points & pay remainder from credit",
     "drawing": "Creating...",
     "drawSuccess": "You drew {{count}} ticket(s). We've emailed them to {{email}} as a PDF with QR codes.",
     "drawError": "Could not complete the exchange. Please try again.",

@@ -290,6 +290,19 @@ export default function MyAccountPage() {
   const totalPrice = singleSelected ? redemption.totalAmount : plainTotal
   const redemptionAffordable = redemption.pointsNeeded <= pointsAvailable
 
+  // "Vybrať z kreditu" only ever meant "draw a voucher paying from
+  // credit" — once points redemption is actually active, that label read
+  // as wrong (nothing about points in it, even when the whole purchase
+  // is covered by points and zero credit changes hands). Swaps to a
+  // points-aware label whenever a single ticket type is selected AND
+  // redemption is on; the plain credit label is unchanged otherwise.
+  const drawButtonLabel =
+    singleSelected && redemptionMode !== 'none'
+      ? totalPrice <= 0
+        ? t('customer.drawButtonPoints')
+        : t('customer.drawButtonPointsAndCredit')
+      : t('customer.drawButton')
+
   if (!customer) return null
 
   const openEditDialog = () => {
@@ -772,7 +785,7 @@ export default function MyAccountPage() {
                   onClick={handleDraw}
                   className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
                 >
-                  {drawing ? t('customer.drawing') : t('customer.drawButton')}
+                  {drawing ? t('customer.drawing') : drawButtonLabel}
                 </Button>
                 {club?.paymentsEnabled && (
                   <Button
