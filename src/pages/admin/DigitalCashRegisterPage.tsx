@@ -76,10 +76,16 @@ function getInsufficientDetails(err: unknown): { balance: number; needed: number
 // "MyAccountPage's look is the new default design language" note) — no
 // grey card background, just a border that lights up on hover/focus.
 // Unlike that page's own compact row-style `HubTile` (a phone-sized thin
-// row), this is a big square-ish tile: the cash register runs on a staff
-// tablet, where the whole point is a cashier picking one of a handful of
-// options at a glance, so each option gets a large, easy-to-hit target
-// instead of a thin list row.
+// row), this is a big tile: the cash register runs on a staff tablet,
+// where the whole point is a cashier picking one of a handful of options
+// at a glance, so each option gets a large, easy-to-hit target instead of
+// a thin list row. `h-full` only actually stretches the tile when its
+// grid row has a definite height (the `sm:h-full`/`sm:grid-cols-*`
+// wrappers below, i.e. tablet width) — on a narrow phone in portrait,
+// where the grid collapses to one column, the row height is auto/content-
+// based, so each tile naturally sizes to a compact rectangle instead of
+// one third of the screen each (see the "stacked on narrow screens" note
+// below).
 function BigTile({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
   return (
     <button
@@ -396,7 +402,7 @@ export default function DigitalCashRegisterPage() {
 
         <div className="flex-1 min-h-0 overflow-y-auto">
           {step === 'menu' && (
-            <div className="h-full grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:h-full sm:grid-cols-3">
               <BigTile icon={<PlusCircle className="h-7 w-7" />} label={t('cashRegister.menuEarn')} onClick={() => setStep('earnForm')} />
               <BigTile icon={<Percent className="h-7 w-7" />} label={t('cashRegister.menuRedeem')} onClick={() => setStep('redeemForm')} />
               <BigTile icon={<Wallet className="h-7 w-7" />} label={t('cashRegister.menuCredit')} onClick={() => setStep('creditMenu')} />
@@ -404,9 +410,9 @@ export default function DigitalCashRegisterPage() {
           )}
 
           {step === 'creditMenu' && (
-            <div className="h-full flex flex-col gap-3">
+            <div className="flex flex-col gap-3 sm:h-full">
               <BackLink onClick={() => setStep('menu')} label={t('cashRegister.back')} />
-              <div className="flex-1 min-h-0 grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:flex-1 sm:min-h-0 sm:grid-cols-2">
                 <BigTile
                   icon={<ArrowDownToLine className="h-7 w-7" />}
                   label={t('cashRegister.creditTopUp')}
