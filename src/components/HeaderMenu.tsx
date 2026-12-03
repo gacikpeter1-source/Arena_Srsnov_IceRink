@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { Menu, ChevronDown, Download } from 'lucide-react'
+import { Menu, ChevronDown, Download, LogOut } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { roleLabelKey } from '@/lib/staff'
 import { usePwaInstall } from '@/hooks/usePwaInstall'
@@ -25,10 +25,17 @@ interface HeaderMenuProps {
  */
 export default function HeaderMenu({ club }: HeaderMenuProps) {
   const { t } = useTranslation()
-  const { staff, customer } = useAuth()
+  const { staff, customer, logout } = useAuth()
   const { canInstall } = usePwaInstall()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const navigate = useNavigate()
+
+  const handleLogout = async () => {
+    setOpen(false)
+    await logout()
+    navigate('/')
+  }
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -248,6 +255,16 @@ export default function HeaderMenu({ club }: HeaderMenuProps) {
             <div className="px-4 py-2">
               <ContactUsButton club={club} />
             </div>
+          )}
+          {(staff || customer) && (
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="flex w-full items-center gap-2 px-4 py-2 mt-1 pt-3 border-t border-border text-sm text-text-secondary hover:text-primary hover:bg-background-dark"
+            >
+              <LogOut className="h-4 w-4" />
+              {t('nav.logout')}
+            </button>
           )}
         </div>
       )}

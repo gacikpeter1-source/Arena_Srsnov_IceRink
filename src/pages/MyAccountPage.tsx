@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { QrCode, Ticket, Snowflake, Smartphone, Pencil } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useClubData } from '@/hooks/useClubData'
@@ -74,9 +74,8 @@ function HubTile({
 // a online služby" placeholder tile — a bigger feature left for later).
 export default function MyAccountPage() {
   const { t } = useTranslation()
-  const { customer: authCustomer, logout } = useAuth()
+  const { customer: authCustomer } = useAuth()
   const { club } = useClubData()
-  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
 
   const [customer, setCustomer] = useState(authCustomer)
@@ -190,11 +189,6 @@ export default function MyAccountPage() {
   const redemptionAffordable = redemption.pointsNeeded <= pointsAvailable
 
   if (!customer) return null
-
-  const handleLogout = async () => {
-    await logout()
-    navigate('/')
-  }
 
   const openEditDialog = () => {
     setEditName(customer.name)
@@ -327,7 +321,7 @@ export default function MyAccountPage() {
           <HubTile icon={<Smartphone className="h-5 w-5" />} label={t('customer.digitalServices')} onClick={() => setComingSoonOpen(true)} />
         </div>
 
-        <div className="shrink-0 flex flex-col items-center gap-2">
+        <div className="shrink-0 flex items-center justify-center">
           <button
             type="button"
             onClick={() => setQrDialogOpen(true)}
@@ -335,9 +329,6 @@ export default function MyAccountPage() {
             className="h-11 w-11 rounded-full border border-border text-primary flex items-center justify-center hover:border-primary transition-colors"
           >
             <QrCode className="h-5 w-5" />
-          </button>
-          <button type="button" onClick={handleLogout} className="text-text-muted text-xs underline underline-offset-2">
-            {t('customer.logout')}
           </button>
         </div>
       </div>
