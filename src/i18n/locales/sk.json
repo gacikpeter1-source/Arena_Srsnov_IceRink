@@ -922,6 +922,7 @@
     "creditLabel": "Kredit",
     "drawVoucherTitle": "Vymeniť kredit za vstupenky",
     "selectTicket": "Typ vstupenky",
+    "multiTypeNote": "Uplatnenie bodov a platba kartou sú dostupné len pri kúpe jedného typu vstupenky naraz.",
     "quantity": "Počet kusov",
     "totalPrice": "Spolu: {{amount}} €",
     "drawButton": "Vybrať z kreditu",

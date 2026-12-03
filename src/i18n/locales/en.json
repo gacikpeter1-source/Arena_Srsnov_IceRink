@@ -922,6 +922,7 @@
     "creditLabel": "Credit",
     "drawVoucherTitle": "Exchange credit for tickets",
     "selectTicket": "Ticket type",
+    "multiTypeNote": "Point redemption and card payment are only available when buying one ticket type at a time.",
     "quantity": "Quantity",
     "totalPrice": "Total: {{amount}} €",
     "drawButton": "Draw from credit",

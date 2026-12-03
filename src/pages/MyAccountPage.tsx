@@ -81,8 +81,10 @@ export default function MyAccountPage() {
 
   const [customer, setCustomer] = useState(authCustomer)
   const [variants, setVariants] = useState<FlatVariant[]>([])
-  const [selectedKey, setSelectedKey] = useState('')
-  const [quantity, setQuantity] = useState('1')
+  // Keyed by FlatVariant.key — one independent counter per ticket row,
+  // per the "no dropdown, each ticket is its own row with -/+" redesign.
+  // Missing/zero means "not selected".
+  const [quantities, setQuantities] = useState<Record<string, number>>({})
   const [redemptionMode, setRedemptionMode] = useState<'none' | 'fixed' | 'percent'>('none')
   // Fixed mode: how many tickets to make free. Percent mode: which
   // configured tier (by its `percent` value, as a string for the
@@ -134,12 +136,20 @@ export default function MyAccountPage() {
         .filter((p) => p.active)
         .flatMap((p) => p.variants.map((v) => ({ key: v.id, productName: p.name, variant: v })))
       setVariants(flat)
-      if (flat.length > 0) setSelectedKey(flat[0].key)
     })
   }, [club])
 
-  const selectedVariant = variants.find((v) => v.key === selectedKey)?.variant
-  const parsedQuantity = Number(quantity)
+  const setQty = (key: string, qty: number) => {
+    setQuantities((prev) => ({ ...prev, [key]: Math.max(0, Math.min(20, qty)) }))
+  }
+
+  const selectedEntries = variants.filter((v) => (quantities[v.key] ?? 0) > 0)
+  // Redemption (points) and card payment both only ever handle one
+  // variant per call (see lib/loyalty.ts) — so they're only offered at
+  // all when exactly one ticket row has a nonzero count.
+  const singleSelected = selectedEntries.length === 1 ? selectedEntries[0] : null
+  const selectedVariant = singleSelected?.variant
+  const parsedQuantity = singleSelected ? quantities[singleSelected.key] ?? 0 : 0
   const parsedRedeemUnits = Number(redeemUnits)
   const pointsAvailable = customer?.loyaltyPoints?.arena ?? 0
 
@@ -172,7 +182,11 @@ export default function MyAccountPage() {
     return { pointsNeeded: 0, freeTicketCount: 0, discountPercent: 0, totalAmount: baseTotal }
   }, [selectedVariant, parsedQuantity, redemptionMode, parsedRedeemUnits, redemptionFixed, selectedTier])
 
-  const totalPrice = redemption.totalAmount
+  // Redemption only ever applies to the single-selected case (its own
+  // totalAmount already reflects that); with several ticket types picked
+  // at once there's nothing to redeem against, so it's a plain sum.
+  const plainTotal = selectedEntries.reduce((sum, v) => sum + v.variant.price * (quantities[v.key] ?? 0), 0)
+  const totalPrice = singleSelected ? redemption.totalAmount : plainTotal
   const redemptionAffordable = redemption.pointsNeeded <= pointsAvailable
 
   if (!customer) return null
@@ -214,32 +228,62 @@ export default function MyAccountPage() {
     return { redemptionMode, tierPercent: selectedTier?.percent }
   }
 
+  // Loops one drawCreditVoucher call per selected ticket type — each call
+  // is already its own atomic transaction, so a sequence of independent
+  // calls is safe; redemption (if active) only ever applies to the one
+  // row that's also `singleSelected`, never the others. On a failure
+  // partway through, already-drawn rows are zeroed out (not reset to
+  // their typed count) so a retry can't re-draw the same tickets twice.
   const handleDraw = async () => {
-    if (!club || !selectedVariant || !Number.isInteger(parsedQuantity) || parsedQuantity < 1) {
+    if (!club || selectedEntries.length === 0) {
       setDrawError(t('customer.drawInvalid'))
       return
     }
     setDrawError(null)
     setDrawSuccess(null)
     setDrawing(true)
+    const succeededKeys: string[] = []
+    let succeededCount = 0
+    let failure: unknown = null
+    for (const entry of selectedEntries) {
+      const qty = quantities[entry.key] ?? 0
+      if (qty < 1) continue
+      const isRedeemed = singleSelected?.key === entry.key && redemptionMode !== 'none'
+      try {
+        await drawCreditVoucher(club.id, entry.variant.id, qty, isRedeemed ? redemptionChoice() : {})
+        succeededKeys.push(entry.key)
+        succeededCount += qty
+      } catch (err) {
+        console.error('Draw credit voucher failed:', err)
+        failure = err
+        break
+      }
+    }
     try {
-      const { newBalance } = await drawCreditVoucher(club.id, selectedVariant.id, parsedQuantity, redemptionChoice())
-      setCustomer((c) => (c ? { ...c, credit: newBalance } : c))
       const fresh = await fetchCustomer(customer.uid)
       if (fresh) setCustomer(fresh)
-      setDrawSuccess(t('customer.drawSuccess', { count: parsedQuantity, email: customer.email }))
-      setQuantity('1')
-      setRedemptionMode('none')
     } catch (err) {
-      console.error('Draw credit voucher failed:', err)
-      setDrawError(err instanceof Error ? err.message : t('customer.drawError'))
-    } finally {
-      setDrawing(false)
+      console.error('Refresh customer after draw failed:', err)
     }
+    if (failure) {
+      setQuantities((prev) => {
+        const next = { ...prev }
+        succeededKeys.forEach((key) => {
+          next[key] = 0
+        })
+        return next
+      })
+      setDrawError(failure instanceof Error ? failure.message : t('customer.drawError'))
+    } else {
+      setDrawSuccess(t('customer.drawSuccess', { count: succeededCount, email: customer.email }))
+      setQuantities({})
+      setRedemptionMode('none')
+    }
+    setDrawing(false)
   }
 
   const handlePayByCard = async () => {
-    if (!club || !selectedVariant || !Number.isInteger(parsedQuantity) || parsedQuantity < 1) {
+    if (!club || !singleSelected || parsedQuantity < 1) {
       setDrawError(t('customer.drawInvalid'))
       return
     }
@@ -249,7 +293,7 @@ export default function MyAccountPage() {
     try {
       // Redirects the browser to Stripe — nothing more happens here;
       // control never returns to this component on the success path.
-      await payForVoucherByCard(club.id, selectedVariant.id, parsedQuantity, redemptionChoice())
+      await payForVoucherByCard(club.id, singleSelected.variant.id, parsedQuantity, redemptionChoice())
     } catch (err) {
       console.error('Create voucher checkout session failed:', err)
       setDrawError(err instanceof Error ? err.message : t('customer.drawError'))
@@ -377,35 +421,45 @@ export default function MyAccountPage() {
             <div className="space-y-3">
               {drawError && <p className="text-status-danger text-sm">{drawError}</p>}
               {drawSuccess && <p className="text-status-success text-sm">{drawSuccess}</p>}
-              <div>
-                <Label htmlFor="voucherVariant" className="text-white">{t('customer.selectTicket')}</Label>
-                <select
-                  id="voucherVariant"
-                  value={selectedKey}
-                  onChange={(e) => setSelectedKey(e.target.value)}
-                  className="w-full bg-background-dark border border-border text-white rounded-md px-3 py-2"
-                >
-                  {variants.map((v) => (
-                    <option key={v.key} value={v.key} className="bg-background-dark text-white">
-                      {v.productName} — {v.variant.name} ({v.variant.price.toFixed(2)} €)
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <Label htmlFor="voucherQuantity" className="text-white">{t('customer.quantity')}</Label>
-                <Input
-                  id="voucherQuantity"
-                  type="number"
-                  min="1"
-                  max="20"
-                  value={quantity}
-                  onChange={(e) => setQuantity(e.target.value)}
-                  className="bg-background-dark border-border text-white"
-                />
+              <div className="space-y-2">
+                <Label className="text-white">{t('customer.selectTicket')}</Label>
+                {variants.map((v) => {
+                  const qty = quantities[v.key] ?? 0
+                  return (
+                    <div key={v.key} className="flex items-center gap-3 border border-border rounded-lg px-3 py-2.5">
+                      <div className="flex-1 min-w-0">
+                        <p className="text-white font-semibold text-sm truncate">
+                          {v.productName} — {v.variant.name}
+                        </p>
+                        <p className="text-text-muted text-xs">{v.variant.price.toFixed(2)} €</p>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={t('cashRegister.decreaseQuantity')}
+                        disabled={qty <= 0}
+                        onClick={() => setQty(v.key, qty - 1)}
+                        className="h-8 w-8 shrink-0 rounded-full border-2 border-border flex items-center justify-center text-white font-semibold disabled:opacity-30"
+                      >
+                        −
+                      </button>
+                      <span className="w-5 shrink-0 text-center text-white font-bold tabular-nums">{qty}</span>
+                      <button
+                        type="button"
+                        aria-label={t('cashRegister.increaseQuantity')}
+                        disabled={qty >= 20}
+                        onClick={() => setQty(v.key, qty + 1)}
+                        className="h-8 w-8 shrink-0 rounded-full bg-primary text-primary-foreground flex items-center justify-center font-semibold disabled:opacity-30"
+                      >
+                        +
+                      </button>
+                    </div>
+                  )
+                })}
               </div>
 
-              {(redemptionFixed || redemptionPercentTiers.length > 0) && pointsAvailable > 0 && (
+              {selectedEntries.length > 1 && <p className="text-text-muted text-xs">{t('customer.multiTypeNote')}</p>}
+
+              {singleSelected && (redemptionFixed || redemptionPercentTiers.length > 0) && pointsAvailable > 0 && (
                 <div className="space-y-2">
                   <Label htmlFor="redemptionMode" className="text-white">{t('customer.redemptionMode')}</Label>
                   <select
@@ -475,7 +529,7 @@ export default function MyAccountPage() {
               <div className="grid grid-cols-1 gap-2">
                 <Button
                   type="button"
-                  disabled={drawing || payingByCard || !selectedVariant || !redemptionAffordable}
+                  disabled={drawing || payingByCard || selectedEntries.length === 0 || !redemptionAffordable}
                   onClick={handleDraw}
                   className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
                 >
@@ -485,7 +539,7 @@ export default function MyAccountPage() {
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={drawing || payingByCard || !selectedVariant || !redemptionAffordable || totalPrice <= 0}
+                    disabled={drawing || payingByCard || !singleSelected || !redemptionAffordable || totalPrice <= 0}
                     onClick={handlePayByCard}
                     className="w-full"
                   >
