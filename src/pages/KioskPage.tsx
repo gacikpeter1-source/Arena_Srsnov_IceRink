@@ -52,6 +52,18 @@ function fmt(n: number): string {
  * ever trusted, so the success screen polls for that after Stripe redirects
  * back here, same pattern TrainingPaymentStatusPage.tsx already
  * established.
+ *
+ * Visual design follows the house style established on MyAccountPage.tsx
+ * (see CLAUDE.md's "MyAccountPage's look is the new default design
+ * language" note), same as AdminKioskPage.tsx/DigitalCashRegisterPage.tsx
+ * — the page's own root background moved from `bg-background-dark` to
+ * the true-black `bg-background-darkest`, and every tile/panel/icon-box
+ * that used to sit on a filled `bg-background-card`/`bg-background-dark`
+ * square now just has a plain border instead, so grouping reads from
+ * spacing and a border, not a grey box. The one exception is the e-mail
+ * `<input>` on the success screen, which keeps `bg-background-dark` —
+ * matching every other form field's background in this app, not a
+ * "panel" this note is about.
  */
 export default function KioskPage() {
   const { club } = useClubData()
@@ -323,7 +335,7 @@ export default function KioskPage() {
   }
 
   return (
-    <div className="h-dvh w-full overflow-hidden bg-background-dark text-white flex flex-col print:hidden">
+    <div className="h-dvh w-full overflow-hidden bg-background-darkest text-white flex flex-col print:hidden">
       {/* Top bar — no nav, no back, no menu: nothing to tap your way out with. */}
       <div className="shrink-0 h-14 flex items-center justify-between gap-3 px-4 sm:px-5 border-b border-border">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -355,14 +367,14 @@ export default function KioskPage() {
                     key={product.id}
                     type="button"
                     onClick={() => openDetail(product)}
-                    className="relative aspect-[4/3] rounded-2xl bg-background-card border border-border flex flex-col items-center justify-center gap-1.5 sm:gap-2 p-2.5 sm:p-3 hover:border-primary transition-colors"
+                    className="relative aspect-[4/3] rounded-2xl border border-border flex flex-col items-center justify-center gap-1.5 sm:gap-2 p-2.5 sm:p-3 hover:border-primary transition-colors"
                   >
                     {count > 0 && (
                       <span className="absolute -top-2.5 -right-2.5 min-w-[30px] h-7 sm:h-8 px-2 sm:px-2.5 rounded-full bg-primary text-primary-foreground flex items-center justify-center font-extrabold text-xs sm:text-sm shadow">
                         ×{count}
                       </span>
                     )}
-                    <div className="h-11 w-11 sm:h-14 sm:w-14 rounded-2xl bg-background-dark flex items-center justify-center text-primary">
+                    <div className="h-11 w-11 sm:h-14 sm:w-14 rounded-2xl border border-border flex items-center justify-center text-primary">
                       <Ticket className="h-5 w-5 sm:h-7 sm:w-7" />
                     </div>
                     <p className="font-extrabold text-sm sm:text-base text-center leading-tight">{product.name}</p>
@@ -373,7 +385,7 @@ export default function KioskPage() {
             )}
           </div>
 
-          <div className="shrink-0 w-full max-w-5xl mx-auto my-3 sm:my-4 rounded-2xl bg-background-card border border-border px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between gap-4">
+          <div className="shrink-0 w-full max-w-5xl mx-auto my-3 sm:my-4 rounded-2xl border border-border px-4 sm:px-5 py-3.5 sm:py-4 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="h-10 w-10 shrink-0 rounded-xl bg-primary text-primary-foreground flex items-center justify-center">
                 <ShoppingCart className="h-5 w-5" />
@@ -409,7 +421,7 @@ export default function KioskPage() {
           </button>
 
           <div className="flex items-center gap-4 mb-6">
-            <div className="h-12 w-12 rounded-xl bg-background-card flex items-center justify-center text-primary">
+            <div className="h-12 w-12 rounded-xl border border-border flex items-center justify-center text-primary">
               <Ticket className="h-6 w-6" />
             </div>
             <p className="font-extrabold text-2xl">{detailProduct.name}</p>
@@ -425,7 +437,7 @@ export default function KioskPage() {
                   type="button"
                   onClick={() => setDetailVariantId(v.id)}
                   className={`flex items-center justify-between rounded-xl border-2 px-4 py-3.5 ${
-                    selected ? 'border-primary bg-primary/10' : 'border-border bg-background-card'
+                    selected ? 'border-primary bg-primary/10' : 'border-border'
                   }`}
                 >
                   <span className="flex items-center gap-3">
@@ -445,7 +457,7 @@ export default function KioskPage() {
                 type="button"
                 aria-label="Menej"
                 onClick={() => setDetailQty((q) => Math.max(1, q - 1))}
-                className="h-11 w-11 rounded-xl border border-border bg-background-card flex items-center justify-center"
+                className="h-11 w-11 rounded-xl border border-border flex items-center justify-center"
               >
                 <Minus className="h-5 w-5" />
               </button>
@@ -492,8 +504,8 @@ export default function KioskPage() {
 
           <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2">
             {cart.map((line) => (
-              <div key={line.id} className="flex items-center gap-3 bg-background-card border border-border rounded-xl px-4 py-3">
-                <span className="mono shrink-0 h-8 w-8 rounded-lg bg-background-dark text-primary flex items-center justify-center font-bold text-sm">
+              <div key={line.id} className="flex items-center gap-3 border border-border rounded-xl px-4 py-3">
+                <span className="mono shrink-0 h-8 w-8 rounded-lg border border-border text-primary flex items-center justify-center font-bold text-sm">
                   {line.qty}×
                 </span>
                 <div className="flex-1 min-w-0">
@@ -513,7 +525,7 @@ export default function KioskPage() {
             ))}
           </div>
 
-          <div className="shrink-0 mt-4 rounded-2xl bg-background-card border border-border px-5 py-4 flex flex-col gap-3">
+          <div className="shrink-0 mt-4 rounded-2xl border border-border px-5 py-4 flex flex-col gap-3">
             <div>
               <p className="text-xs text-text-muted">
                 Spolu — {totalCount} {totalCount === 1 ? 'lístok' : 'lístky'}
@@ -611,7 +623,7 @@ export default function KioskPage() {
                   <button
                     type="button"
                     onClick={handlePrint}
-                    className="flex flex-col items-center gap-2 w-28 sm:w-36 rounded-2xl border-2 border-border bg-background-card py-4 sm:py-5 px-3"
+                    className="flex flex-col items-center gap-2 w-28 sm:w-36 rounded-2xl border-2 border-border hover:border-primary transition-colors py-4 sm:py-5 px-3"
                   >
                     <Printer className="h-6 w-6 text-primary" />
                     <span className="font-bold text-sm">Vytlačiť</span>
@@ -620,7 +632,7 @@ export default function KioskPage() {
                 <button
                   type="button"
                   onClick={() => setDelivery('email-form')}
-                  className="flex flex-col items-center gap-2 w-28 sm:w-36 rounded-2xl border-2 border-border bg-background-card py-4 sm:py-5 px-3"
+                  className="flex flex-col items-center gap-2 w-28 sm:w-36 rounded-2xl border-2 border-border hover:border-primary transition-colors py-4 sm:py-5 px-3"
                 >
                   <Mail className="h-6 w-6 text-primary" />
                   <span className="font-bold text-sm">Poslať e-mailom</span>
@@ -628,7 +640,7 @@ export default function KioskPage() {
                 <button
                   type="button"
                   onClick={handleShowQr}
-                  className="flex flex-col items-center gap-2 w-28 sm:w-36 rounded-2xl border-2 border-border bg-background-card py-4 sm:py-5 px-3"
+                  className="flex flex-col items-center gap-2 w-28 sm:w-36 rounded-2xl border-2 border-border hover:border-primary transition-colors py-4 sm:py-5 px-3"
                 >
                   <QrCode className="h-6 w-6 text-primary" />
                   <span className="font-bold text-sm">Zobraziť QR</span>
@@ -649,7 +661,7 @@ export default function KioskPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="vas@email.sk"
-                  className="flex-1 bg-background-card border border-border rounded-xl px-4 py-3 text-white"
+                  className="flex-1 bg-background-dark border border-border rounded-xl px-4 py-3 text-white"
                 />
                 <button
                   type="button"
@@ -665,21 +677,21 @@ export default function KioskPage() {
           )}
 
           {delivery === 'printed' && (
-            <div className="flex items-center gap-4 bg-background-card border border-border rounded-2xl px-6 py-4 max-w-sm">
+            <div className="flex items-center gap-4 border border-border rounded-2xl px-6 py-4 max-w-sm">
               <Printer className="h-10 w-10 text-primary shrink-0" />
               <p className="text-sm text-left">Váš lístok sa tlačí — odtrhnite si ho a naskenujte pri vstupe.</p>
             </div>
           )}
 
           {delivery === 'shown' && printQr && (
-            <div className="flex flex-col items-center gap-3 bg-background-card border border-border rounded-2xl px-6 py-5">
+            <div className="flex flex-col items-center gap-3 border border-border rounded-2xl px-6 py-5">
               <img src={printQr} alt="QR kód vstupenky" className="w-56 h-56 sm:w-64 sm:h-64 rounded-lg bg-white p-2" />
               <p className="text-sm text-text-secondary">Odfoťte si tento QR kód a naskenujte ho pri vstupe.</p>
             </div>
           )}
 
           {delivery === 'email-sent' && (
-            <div className="flex items-center gap-3 bg-background-card border border-border rounded-2xl px-6 py-4">
+            <div className="flex items-center gap-3 border border-border rounded-2xl px-6 py-4">
               <CheckCircle2 className="h-6 w-6 text-status-success shrink-0" />
               <p className="font-semibold text-sm">QR kód odoslaný na {email}</p>
             </div>
