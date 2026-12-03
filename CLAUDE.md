@@ -5217,6 +5217,55 @@ itself runs early (the manual "Nová transakcia" button, or navigating
 away mid-countdown) so it can never double-fire. The `insufficient`
 screen above is reached through the *same* catch block but deliberately
 never arms this timer.
+
+### MyAccountPage's look is the new default design language — reuse it, don't re-derive it
+
+Per explicit product direction after seeing `MyAccountPage.tsx`'s redesign
+(the signed-in customer's own hub): **this is now the house style for any
+new screen**, not a one-off for this one page. The admin tools built
+before it (`.arena-card`, full `CardHeader`/`CardTitle` panels) are left
+as-is — this doesn't mean going back and reskinning every existing page —
+but anything new should default to the patterns below unless there's a
+specific reason not to (e.g. a data-dense admin table genuinely needs the
+older card/panel look to group columns).
+
+- **No grey panels.** A section sits directly on the app's black
+  background (`bg-background-darkest`) with, at most, a plain
+  `border border-border` that turns `border-primary` on hover/focus —
+  never `.arena-card`'s filled `bg-background-card` box. Grouping is done
+  with spacing (`gap`/`space-y`), not a background color.
+- **Typography**: the one thing with real visual weight is `text-white
+  font-semibold` (a name, a tile's own label); everything secondary is
+  `text-text-muted text-xs` or `text-text-secondary text-sm` sitting
+  quietly underneath — don't give two things equal weight on the same
+  screen.
+- **Tiles, not description cards.** A row of options (this page's "Kúpiť
+  lístok" / "Rezervovať ľadovú plochu" / "Digitálne a online služby") is
+  a single compact row — icon + one line of label text, `border
+  border-border rounded-xl`, nothing else — not `HubHomePage.tsx`'s older
+  `CardHeader`+`CardDescription`+`Button` pattern. `HubTile` in
+  `MyAccountPage.tsx` is the component to copy/extend, not reinvent, for
+  the next screen that needs this.
+- **Detail behind an icon, not always on screen.** The QR code and the
+  full account details (email, customer number — anything secondary or
+  rarely needed) are tucked behind a small icon button that opens a
+  `Dialog` popup, rather than permanently occupying screen space. Default
+  to this for anything that isn't the one or two things a screen is
+  actually *for*.
+- **Fixed-height, no-scroll screens are a named pattern, not a hack.**
+  `App.tsx`'s `isFixedHeightPage` flag (currently just `/moj-ucet`) is
+  the general mechanism for "this one screen should fit exactly under the
+  header, no thumb-scrolling" — it sizes the shared header to `shrink-0`
+  and `<main>` to `flex-1 min-h-0 overflow-hidden` inside an outer
+  `h-[100dvh] overflow-hidden flex flex-col`, while every other route
+  keeps scrolling normally. A future screen that wants this same feel
+  adds its path to that check (and keeps its own content's natural height
+  comfortably under a typical phone's viewport, the same way this page's
+  `flex-1`/`shrink-0` split already does) rather than reinventing a
+  second no-scroll mechanism — this is deliberately distinct from the TV
+  kiosk boards' own `isTvScreen` flag, which also strips the header
+  entirely; a page using `isFixedHeightPage` keeps the normal app header
+  (logo, language switcher, account menu) visible.
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 
 form patterns, email mechanism (provider/trigger/templates), Tailwind 

@@ -944,9 +944,10 @@
     "buyTicket": "Kúpiť lístok",
     "digitalServices": "Digitálne a online služby",
     "showQr": "Zobraziť QR kód",
-    "editProfile": "Upraviť údaje",
-    "editPhoneTitle": "Upraviť telefónne číslo",
-    "emailReadOnlyNote": "E-mail nateraz nie je možné zmeniť tu."
+    "editProfile": "Zobraziť údaje o účte",
+    "accountDetailsTitle": "Údaje o účte",
+    "customerNumberLabel": "Zákaznícke číslo",
+    "profileInvalid": "Zadajte meno a telefónne číslo."
   },
   "loyalty": {
     "title": "Odmeňovací systém",

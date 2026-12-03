@@ -99,6 +99,7 @@ export default function MyAccountPage() {
   const [qrDialogOpen, setQrDialogOpen] = useState(false)
   const [comingSoonOpen, setComingSoonOpen] = useState(false)
   const [editDialogOpen, setEditDialogOpen] = useState(false)
+  const [editName, setEditName] = useState('')
   const [editPhone, setEditPhone] = useState('')
   const [editSaving, setEditSaving] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
@@ -182,24 +183,25 @@ export default function MyAccountPage() {
   }
 
   const openEditDialog = () => {
+    setEditName(customer.name)
     setEditPhone(customer.phone)
     setEditError(null)
     setEditDialogOpen(true)
   }
 
-  const handleSavePhone = async () => {
-    if (!editPhone.trim()) {
-      setEditError(t('customer.drawInvalid'))
+  const handleSaveProfile = async () => {
+    if (!editName.trim() || !editPhone.trim()) {
+      setEditError(t('customer.profileInvalid'))
       return
     }
     setEditSaving(true)
     setEditError(null)
     try {
-      await updateCustomerProfile(customer.uid, { name: customer.name, phone: editPhone.trim() })
-      setCustomer((c) => (c ? { ...c, phone: editPhone.trim() } : c))
+      await updateCustomerProfile(customer.uid, { name: editName.trim(), phone: editPhone.trim() })
+      setCustomer((c) => (c ? { ...c, name: editName.trim(), phone: editPhone.trim() } : c))
       setEditDialogOpen(false)
     } catch (err) {
-      console.error('Update customer phone failed:', err)
+      console.error('Update customer profile failed:', err)
       setEditError(err instanceof Error ? err.message : t('customer.drawError'))
     } finally {
       setEditSaving(false)
@@ -259,14 +261,12 @@ export default function MyAccountPage() {
     <div className="h-full flex flex-col overflow-hidden">
       <div className="content-container max-w-sm mx-auto w-full flex-1 min-h-0 flex flex-col py-4 gap-3">
         <div className="text-center shrink-0">
-          <p className="text-white font-semibold">{customer.name}</p>
-          <div className="flex items-center justify-center gap-1.5 text-text-muted text-xs mt-0.5">
-            <span>{customer.phone}</span>
+          <div className="flex items-center justify-center gap-1.5">
+            <p className="text-white font-semibold">{customer.name}</p>
             <button type="button" onClick={openEditDialog} aria-label={t('customer.editProfile')} className="text-text-muted hover:text-primary">
-              <Pencil className="h-3 w-3" />
+              <Pencil className="h-3.5 w-3.5" />
             </button>
           </div>
-          <p className="text-text-muted text-xs">{customer.email}</p>
           <div className="flex items-center justify-center gap-5 mt-2">
             <p className="text-primary font-bold text-lg leading-none">
               {customer.loyaltyPoints?.arena ?? 0} <span className="text-text-muted text-xs font-normal">{t('customer.pointsLabel')}</span>
@@ -323,14 +323,22 @@ export default function MyAccountPage() {
       <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
         <DialogContent className="max-w-xs">
           <DialogHeader>
-            <DialogTitle className="text-white">{t('customer.editPhoneTitle')}</DialogTitle>
+            <DialogTitle className="text-white">{t('customer.accountDetailsTitle')}</DialogTitle>
           </DialogHeader>
           <div className="space-y-3">
             {editError && <p className="text-status-danger text-sm">{editError}</p>}
             <div>
+              <Label htmlFor="editName" className="text-white">{t('common.name')}</Label>
+              <Input
+                id="editName"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="bg-background-dark border-border text-white"
+              />
+            </div>
+            <div>
               <Label className="text-white">{t('common.email')}</Label>
               <p className="text-text-muted text-sm">{customer.email}</p>
-              <p className="text-text-muted text-xs mt-0.5">{t('customer.emailReadOnlyNote')}</p>
             </div>
             <div>
               <Label htmlFor="editPhone" className="text-white">{t('common.phone')}</Label>
@@ -342,10 +350,14 @@ export default function MyAccountPage() {
                 className="bg-background-dark border-border text-white"
               />
             </div>
+            <div>
+              <Label className="text-white">{t('customer.customerNumberLabel')}</Label>
+              <p className="text-text-muted text-sm">{customer.customerNumber}</p>
+            </div>
             <Button
               type="button"
               disabled={editSaving}
-              onClick={handleSavePhone}
+              onClick={handleSaveProfile}
               className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
             >
               {editSaving ? t('customer.drawing') : t('common.save')}

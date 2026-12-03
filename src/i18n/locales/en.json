@@ -944,9 +944,10 @@
     "buyTicket": "Buy a ticket",
     "digitalServices": "Digital & online services",
     "showQr": "Show QR code",
-    "editProfile": "Edit profile",
-    "editPhoneTitle": "Edit phone number",
-    "emailReadOnlyNote": "Email can't be changed here yet."
+    "editProfile": "Show account details",
+    "accountDetailsTitle": "Account details",
+    "customerNumberLabel": "Customer number",
+    "profileInvalid": "Enter a name and phone number."
   },
   "loyalty": {
     "title": "Loyalty program",
