@@ -5400,6 +5400,23 @@ older card/panel look to group columns).
   kiosk boards' own `isTvScreen` flag, which also strips the header
   entirely; a page using `isFixedHeightPage` keeps the normal app header
   (logo, language switcher, account menu) visible.
+
+**`DigitalCashRegisterPage.tsx` ("Digitálna pokladňa") reuses this same
+`isFixedHeightPage` flag** — the first non-`/moj-ucet` page to — per an
+explicit request that a cashier on a staff tablet see every option at a
+glance with no scrolling to hunt for one. Its top-level menu and the
+"Kredit" sub-menu render as large square-ish `BigTile`s (a bigger sibling
+of `HubTile` — border only, no grey fill, same hover-to-`border-primary`
+behavior, just sized and laid out in a `grid-cols-3`/`grid-cols-2` to fill
+the whole available height as big touch targets) instead of the thin
+stacked rows `HubTile` itself renders — a phone-sized row list doesn't
+read as "big, obvious buttons" at tablet arm's length. Every other step
+(the stepper forms, the scan screen, the result/insufficient screens)
+still renders inside a `flex-1 min-h-0 overflow-y-auto` wrapper rather
+than also being forced to fill the screen — those naturally fit a tablet
+viewport without stretching, and the `overflow-y-auto` is a safety net
+for a shorter screen rather than something expected to engage in normal
+use.
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 
 form patterns, email mechanism (provider/trigger/templates), Tailwind 

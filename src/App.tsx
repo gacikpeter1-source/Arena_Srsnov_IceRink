@@ -92,13 +92,14 @@ export default function App() {
     location.pathname.startsWith('/treningy/kognitivny-tv') ||
     (['/turnaje', '/rozvrh'].includes(location.pathname) && new URLSearchParams(location.search).get('display') === 'tv')
 
-  // The signed-in customer's own "Môj účet" hub — unlike a TV screen, the
-  // normal header (logo/language switcher/account menu) stays, but the
-  // page itself is a fixed-height, no-scroll screen (per explicit product
-  // request), so <main> has to be sized to exactly whatever's left under
-  // the header rather than growing with its content the way every other
-  // page here does.
-  const isFixedHeightPage = location.pathname === '/moj-ucet'
+  // The signed-in customer's own "Môj účet" hub, and the staff "Digitálna
+  // pokladňa" — unlike a TV screen, the normal header (logo/language
+  // switcher/account menu) stays, but the page itself is a fixed-height,
+  // no-scroll screen (per explicit product request — a cashier on a
+  // tablet should see every option without scrolling), so <main> has to
+  // be sized to exactly whatever's left under the header rather than
+  // growing with its content the way every other page here does.
+  const isFixedHeightPage = location.pathname === '/moj-ucet' || location.pathname === '/admin/pokladna'
 
   return (
     <div
