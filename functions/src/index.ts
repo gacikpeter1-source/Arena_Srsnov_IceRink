@@ -31,10 +31,12 @@ export {
   addLoyaltyPoints,
   redeemLoyaltyPoints,
   topUpCredit,
+  transferCredit,
   drawCreditVoucher,
   drawCreditVoucherAsStaff,
   expireCreditVouchers,
-  createVoucherCheckoutSession
+  createVoucherCheckoutSession,
+  createCreditTopUpCheckoutSession
 } from "./loyalty";
 
 initializeApp();

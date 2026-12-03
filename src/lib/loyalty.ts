@@ -42,6 +42,33 @@ export async function topUpCredit(clubId: string, customerNumber: string, amount
   return result.data.newBalance
 }
 
+const transferCreditCallable = httpsCallable<{ clubId: string; recipientEmail: string; amount: number }, BalanceResult>(
+  functions,
+  'transferCredit'
+)
+
+// "Previesť kredit" under "Digitálne a online služby" (MyAccountPage.tsx)
+// — sends some of the signed-in customer's own credit to another
+// customer of the same club, identified by e-mail. Returns the SENDER's
+// own new balance; the recipient's balance isn't this caller's business.
+export async function transferCredit(clubId: string, recipientEmail: string, amount: number): Promise<number> {
+  const result = await transferCreditCallable({ clubId, recipientEmail, amount })
+  return result.data.newBalance
+}
+
+const createCreditTopUpCheckoutSessionCallable = httpsCallable<{ clubId: string; amount: number; appOrigin: string }, { url: string }>(
+  functions,
+  'createCreditTopUpCheckoutSession'
+)
+
+// "Kúpiť kredit kartou" — redirects to Stripe Checkout for a flat euro
+// amount, credited directly to `credit` once paid (no voucher/ticket
+// involved at all, unlike payForVoucherByCard above).
+export async function payForCreditTopUpByCard(clubId: string, amount: number): Promise<void> {
+  const result = await createCreditTopUpCheckoutSessionCallable({ clubId, amount, appOrigin: window.location.origin })
+  window.location.href = result.data.url
+}
+
 // Fáza 3B — how a draw/purchase redeems points, see LoyaltyDomainConfig's
 // own doc comment in src/types/index.ts for what the two modes mean.
 // `redeemUnits` (fixed mode: how many tickets to make free) and

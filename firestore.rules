@@ -213,6 +213,14 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // A pending/paid card top-up of a customer's own `credit` balance (no
+    // voucher involved) — same internal-handoff-only reasoning as
+    // voucherOrders above, between createCreditTopUpCheckoutSession and
+    // the Stripe webhook (both Admin SDK).
+    match /creditTopUpOrders/{id} {
+      allow read, write: if false;
+    }
+
     // Bookings: publicly creatable (anonymous booking, no login required)
     // and publicly readable so a customer can look themselves up by
     // confirmation code + email, or via their emailed cancel-link token.

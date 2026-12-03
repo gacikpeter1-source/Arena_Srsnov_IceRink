@@ -17,7 +17,7 @@ import * as logger from "firebase-functions/logger";
 import Stripe from "stripe";
 import * as QRCode from "qrcode";
 import * as PDFDocument from "pdfkit";
-import { fulfillVoucherOrder, emailVouchers } from "./loyalty";
+import { fulfillVoucherOrder, emailVouchers, fulfillCreditTopUpOrder, queueBalanceEmail } from "./loyalty";
 
 // pdfkit's built-in standard-14 fonts (Helvetica etc.) only support
 // WinAnsi-range characters — Slovak diacritics like ň/š/č/ž/ľ/ť render as
@@ -929,6 +929,65 @@ export const stripeWebhook = onRequest({ secrets: [stripeSecretKey, stripeWebhoo
         }
       } catch (err) {
         logger.error("Stripe webhook: voucher order paid but emailing tickets failed", { orderId, err: String(err) });
+      }
+    }
+
+    res.status(200).send("ok");
+    return;
+  }
+
+  // Direct card top-up of a customer's own `credit` balance (no voucher
+  // involved at all) — the card-payment sibling of topUpCredit, created
+  // by createCreditTopUpCheckoutSession (functions/src/loyalty.ts). Same
+  // idempotency-here/email-here split the voucherPurchase branch above
+  // already keeps with fulfillVoucherOrder.
+  if (metadata.kind === "creditTopUp") {
+    const orderId = metadata.orderId;
+    if (!clubId || !orderId) {
+      logger.warn("Stripe webhook: credit top-up checkout session missing expected metadata", { sessionId: session.id });
+      res.status(200).send("missing metadata");
+      return;
+    }
+    const db = getFirestore();
+    const orderRef = db.doc(`creditTopUpOrders/${orderId}`);
+
+    interface PendingCreditTopUpOrder {
+      status?: string;
+      clubId: string;
+      uid: string;
+      amount: number;
+    }
+
+    const result = await db.runTransaction<{ order: PendingCreditTopUpOrder; newBalance: number } | null>(async (tx) => {
+      const snap = await tx.get(orderRef);
+      if (!snap.exists) return null;
+      const order = snap.data() as PendingCreditTopUpOrder;
+      // Idempotency: Stripe can (and does) redeliver the same event.
+      if (order.status === "paid") return null;
+      const newBalance = await fulfillCreditTopUpOrder(db, tx, { id: orderId, clubId: order.clubId, uid: order.uid, amount: order.amount });
+      return { order, newBalance };
+    });
+
+    if (result) {
+      const { order: finishedOrder, newBalance } = result;
+      try {
+        const [customerSnap, clubNameSnap] = await Promise.all([
+          db.doc(`customers/${finishedOrder.uid}`).get(),
+          db.doc(`clubs/${clubId}`).get()
+        ]);
+        const customer = customerSnap.data() as { email?: string } | undefined;
+        const clubName = (clubNameSnap.data() as { name?: string } | undefined)?.name ?? "";
+        if (customer?.email) {
+          await queueBalanceEmail(
+            db,
+            customer.email,
+            clubName,
+            "Nahratý kredit",
+            `<p>Zaplatili ste kartou a nahrali kredit <strong>${finishedOrder.amount.toFixed(2).replace(".", ",")} €</strong>. Aktuálny stav: <strong>${newBalance.toFixed(2).replace(".", ",")} €</strong>.</p>`
+          );
+        }
+      } catch (err) {
+        logger.error("Stripe webhook: credit top-up paid but emailing confirmation failed", { orderId, err: String(err) });
       }
     }
 

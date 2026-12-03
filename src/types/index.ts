@@ -778,6 +778,26 @@ export interface VoucherOrder {
   paidAt?: Date
 }
 
+// The card-payment way to top up one's own `credit` balance directly (no
+// voucher/ticket involved at all) — "Kúpiť kredit kartou" under
+// "Digitálne a online služby" on MyAccountPage.tsx. Admin-SDK only, same
+// as VoucherOrder above: createCreditTopUpCheckoutSession
+// (functions/src/loyalty.ts) writes it, the Stripe webhook's matching
+// branch (functions/src/payments.ts) reads it back once payment
+// succeeds and calls fulfillCreditTopUpOrder to actually credit the
+// balance — never read by the client at all.
+export interface CreditTopUpOrder {
+  id: string
+  clubId: string
+  uid: string
+  amount: number
+  status: 'pending' | 'paid'
+  checkoutSessionId?: string
+  paymentIntentId?: string
+  createdAt: Date
+  paidAt?: Date
+}
+
 // A customer signup whose e-mail hasn't been verified yet — holds
 // everything `customerSignup` collected (name/phone/customerNumber) so
 // nothing is lost between "account created, verification e-mail sent"

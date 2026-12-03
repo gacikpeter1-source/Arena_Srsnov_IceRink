@@ -10,8 +10,10 @@
 // Firestore write — see Customer.loyaltyPoints/credit's own doc comment
 // in src/types/index.ts.
 //
-// Transferring points/credit between accounts is still a later increment
-// (see CLAUDE.md's loyalty-program notes).
+// transferCredit (below) covers customer-to-customer CREDIT transfers
+// ("Previesť kredit", MyAccountPage.tsx's "Digitálne a online služby"
+// tile); transferring loyalty POINTS between accounts is still a later
+// increment (see CLAUDE.md's loyalty-program notes) — not asked for yet.
 import * as path from "path";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
@@ -361,7 +363,11 @@ function buildVouchersPdfBase64(params: {
   });
 }
 
-function queueBalanceEmail(
+// Exported so payments.ts's stripeWebhook can reuse it for the
+// creditTopUp branch's own confirmation email, same "this file owns the
+// idempotency check, loyalty.ts's own email helper sends it" split the
+// voucherPurchase branch already follows with emailVouchers.
+export function queueBalanceEmail(
   db: FirebaseFirestore.Firestore,
   email: string,
   clubName: string,
@@ -536,6 +542,127 @@ export const topUpCredit = onCall(async (request) => {
   }
 
   return { newBalance };
+});
+
+interface TransferCreditInput {
+  clubId: string;
+  recipientEmail: string;
+  amount: number;
+}
+
+// A sanity bound, not a real limit — the actual limit is always "how
+// much credit the sender currently has," re-checked inside the
+// transaction below. Just stops a crafted request from claiming some
+// absurd number.
+const MAX_CREDIT_TRANSFER_AMOUNT = 1000;
+
+/**
+ * Customer self-service: sends some of the signed-in customer's own
+ * `credit` to another customer of the same club — "Previesť kredit"
+ * under "Digitálne a online služby" (MyAccountPage.tsx). Unlike the
+ * staff actions above, the caller IS the sender (re-derived from
+ * request.auth.uid, never trusted from the client); the recipient is
+ * identified by e-mail rather than a scanned QR/customerNumber, since
+ * there's no camera or staff member involved in this flow at all.
+ *
+ * Email matching is case-sensitive, exactly as Customer.email is stored
+ * (never normalized to lowercase at signup) — a documented, accepted
+ * gap rather than a guess, same spirit as Customer.customerNumber's own
+ * "no uniqueness check" note; revisit if this turns out to actually trip
+ * people up in practice.
+ */
+export const transferCredit = onCall(async (request) => {
+  const db = getFirestore();
+  const senderSnap = await requireCustomerCaller(db, request.auth?.uid);
+  const sender = senderSnap.data() as { clubId?: string; email?: string; name?: string };
+  const senderRef = senderSnap.ref;
+
+  const { clubId, recipientEmail, amount } = (request.data ?? {}) as Partial<TransferCreditInput>;
+  const trimmedEmail = recipientEmail?.trim();
+  if (!clubId || !trimmedEmail || typeof amount !== "number" || amount <= 0 || amount > MAX_CREDIT_TRANSFER_AMOUNT) {
+    throw new HttpsError("invalid-argument", "Missing or invalid clubId/recipientEmail/amount.");
+  }
+  if (sender.clubId !== clubId) {
+    throw new HttpsError("permission-denied", "Club mismatch.");
+  }
+  if (trimmedEmail === sender.email) {
+    throw new HttpsError("invalid-argument", "Cannot transfer credit to yourself.");
+  }
+
+  const recipientSnap = await db
+    .collection("customers")
+    .where("clubId", "==", clubId)
+    .where("email", "==", trimmedEmail)
+    .limit(1)
+    .get();
+  if (recipientSnap.empty) {
+    throw new HttpsError("not-found", "No customer account found for this e-mail.");
+  }
+  const recipientDoc = recipientSnap.docs[0];
+  const recipientRef = recipientDoc.ref;
+  if (recipientRef.id === senderRef.id) {
+    throw new HttpsError("invalid-argument", "Cannot transfer credit to yourself.");
+  }
+
+  const { senderBalance, recipientBalance } = await db.runTransaction(async (tx) => {
+    const [senderTxSnap, recipientTxSnap] = await Promise.all([tx.get(senderRef), tx.get(recipientRef)]);
+    const senderCredit = (senderTxSnap.data()?.credit as number | undefined) ?? 0;
+    if (senderCredit < amount) {
+      throw new HttpsError("failed-precondition", "Not enough credit for this transfer.", { balance: senderCredit, needed: amount });
+    }
+    const recipientCredit = (recipientTxSnap.data()?.credit as number | undefined) ?? 0;
+    const updatedSenderCredit = senderCredit - amount;
+    const updatedRecipientCredit = recipientCredit + amount;
+    tx.update(senderRef, { credit: updatedSenderCredit });
+    tx.update(recipientRef, { credit: updatedRecipientCredit });
+    tx.create(db.collection("loyaltyTransactions").doc(), {
+      clubId,
+      uid: senderRef.id,
+      domain: "arena",
+      type: "transferOut",
+      amount,
+      counterpartyUid: recipientRef.id,
+      createdAt: Timestamp.now()
+    });
+    tx.create(db.collection("loyaltyTransactions").doc(), {
+      clubId,
+      uid: recipientRef.id,
+      domain: "arena",
+      type: "transferIn",
+      amount,
+      counterpartyUid: senderRef.id,
+      createdAt: Timestamp.now()
+    });
+    return { senderBalance: updatedSenderCredit, recipientBalance: updatedRecipientCredit };
+  });
+
+  const clubSnap = await db.doc(`clubs/${clubId}`).get();
+  const clubName = (clubSnap.data()?.name as string | undefined) ?? "";
+  const recipient = recipientDoc.data() as { email?: string; name?: string };
+  const amountLabel = amount.toFixed(2).replace(".", ",");
+  const recipientLabel = recipient.name || recipient.email || "";
+  const senderLabel = sender.name || sender.email || "";
+
+  if (sender.email) {
+    await queueBalanceEmail(
+      db,
+      sender.email,
+      clubName,
+      "Odoslaný kredit",
+      `<p>Previedli ste <strong>${amountLabel} €</strong> kreditu užívateľovi <strong>${recipientLabel}</strong>. Aktuálny stav: <strong>${senderBalance.toFixed(2).replace(".", ",")} €</strong>.</p>`
+    );
+  }
+  if (recipient.email) {
+    await queueBalanceEmail(
+      db,
+      recipient.email,
+      clubName,
+      "Prijatý kredit",
+      `<p>Dostali ste <strong>${amountLabel} €</strong> kreditu od užívateľa <strong>${senderLabel}</strong>. Aktuálny stav: <strong>${recipientBalance.toFixed(2).replace(".", ",")} €</strong>.</p>`
+    );
+  }
+
+  return { newBalance: senderBalance };
 });
 
 interface DrawCreditVoucherInput {
@@ -953,6 +1080,122 @@ export async function fulfillVoucherOrder(
   });
 
   return { vouchers: voucherRefs.map((ref, i) => ({ id: ref.id, token: tokens[i] })), expiresAt: expiresAt.toDate() };
+}
+
+interface CreateCreditTopUpCheckoutSessionInput {
+  clubId: string;
+  amount: number;
+  appOrigin: string;
+}
+
+// A sanity bound, not a real limit — same reasoning MAX_CREDIT_TRANSFER_AMOUNT
+// documents above.
+const MAX_CREDIT_TOPUP_AMOUNT = 1000;
+
+/**
+ * Card-payment way to add straight to one's own pre-paid `credit`
+ * balance — "Kúpiť kredit kartou" under "Digitálne a online služby"
+ * (MyAccountPage.tsx). Unlike createVoucherCheckoutSession there's no
+ * ticket catalog/variant here at all, just a flat euro amount the
+ * customer picked — so the pending-order doc (`creditTopUpOrders`) only
+ * needs to remember who/how much; fulfillCreditTopUpOrder (below) is
+ * what actually credits the balance once the Stripe webhook confirms
+ * payment.
+ */
+export const createCreditTopUpCheckoutSession = onCall({ secrets: [stripeSecretKey] }, async (request) => {
+  const db = getFirestore();
+  const customerSnap = await requireCustomerCaller(db, request.auth?.uid);
+  const customerRef = customerSnap.ref;
+  const customer = customerSnap.data() as { clubId?: string; email?: string };
+
+  const { clubId, amount, appOrigin } = (request.data ?? {}) as Partial<CreateCreditTopUpCheckoutSessionInput>;
+  if (!clubId || !appOrigin || typeof amount !== "number" || amount <= 0 || amount > MAX_CREDIT_TOPUP_AMOUNT) {
+    throw new HttpsError("invalid-argument", "Missing or invalid clubId/amount/appOrigin.");
+  }
+  if (customer.clubId !== clubId) {
+    throw new HttpsError("permission-denied", "Club mismatch.");
+  }
+  if (!customer.email) {
+    throw new HttpsError("failed-precondition", "No e-mail on file for this account.");
+  }
+
+  const clubSnap = await db.doc(`clubs/${clubId}`).get();
+  const club = clubSnap.data() as { stripeAccountId?: string; paymentsEnabled?: boolean } | undefined;
+  if (!club?.stripeAccountId) {
+    throw new HttpsError("failed-precondition", "This club has no connected Stripe account.");
+  }
+  if (!club.paymentsEnabled) {
+    throw new HttpsError("failed-precondition", "Payments are not enabled for this club.");
+  }
+
+  const orderRef = db.collection("creditTopUpOrders").doc();
+  await orderRef.create({
+    clubId,
+    uid: customerRef.id,
+    amount,
+    status: "pending",
+    createdAt: Timestamp.now()
+  });
+
+  const stripe = new Stripe(stripeSecretKey.value());
+  const session = await stripe.checkout.sessions.create(
+    {
+      mode: "payment",
+      line_items: [
+        {
+          price_data: {
+            currency: "eur",
+            product_data: { name: "Nahratie kreditu" },
+            unit_amount: Math.round(amount * 100)
+          },
+          quantity: 1
+        }
+      ],
+      success_url: `${appOrigin}/moj-ucet?creditTopUp=success`,
+      cancel_url: `${appOrigin}/moj-ucet?creditTopUp=cancelled`,
+      metadata: { clubId, kind: "creditTopUp", orderId: orderRef.id },
+      payment_intent_data: { metadata: { clubId, kind: "creditTopUp", orderId: orderRef.id } }
+    },
+    { stripeAccount: club.stripeAccountId }
+  );
+
+  if (!session.url) {
+    throw new HttpsError("internal", "Stripe did not return a Checkout Session URL.");
+  }
+
+  await orderRef.update({ checkoutSessionId: session.id });
+  return { url: session.url };
+});
+
+/**
+ * Finishes a `creditTopUpOrders` purchase once the Stripe webhook
+ * (functions/src/payments.ts) confirms payment — credits the balance and
+ * logs the audit row. The webhook owns idempotency (checking
+ * order.status before ever calling this) and the confirmation email,
+ * same division fulfillVoucherOrder/its own webhook branch already keep
+ * between this file and that one.
+ */
+export async function fulfillCreditTopUpOrder(
+  db: FirebaseFirestore.Firestore,
+  tx: FirebaseFirestore.Transaction,
+  order: { id: string; clubId: string; uid: string; amount: number }
+): Promise<number> {
+  const orderRef = db.doc(`creditTopUpOrders/${order.id}`);
+  const customerRef = db.doc(`customers/${order.uid}`);
+  const customerSnap = await tx.get(customerRef);
+  const current = (customerSnap.data()?.credit as number | undefined) ?? 0;
+  const updated = current + order.amount;
+  tx.update(orderRef, { status: "paid", paidAt: Timestamp.now() });
+  tx.update(customerRef, { credit: updated });
+  tx.create(db.collection("loyaltyTransactions").doc(), {
+    clubId: order.clubId,
+    uid: order.uid,
+    domain: "arena",
+    type: "creditTopUp",
+    amount: order.amount,
+    createdAt: Timestamp.now()
+  });
+  return updated;
 }
 
 /**

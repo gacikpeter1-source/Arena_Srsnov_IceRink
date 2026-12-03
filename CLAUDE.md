@@ -4873,14 +4873,16 @@ scanned string is used directly, no `new URL()` parsing. Three actions
 through to `lib/loyalty.ts`'s wrappers and show the new balance or
 surface the callable's own error (e.g. "nemá dosť bodov") inline.
 
-**Deferred past Fáza 2, now split across later phases**: `transferLoyaltyBalance`
-(send points or credit to another account by e-mail/phone) and automatic
-point-earning on an online Kiosk purchase (the `happy hour` multiplier
+**Deferred past Fáza 2, now split across later phases**: a CREDIT
+transfer between accounts by e-mail is now built — see the "Digitálne a
+online služby" section below (`transferCredit`) — but a loyalty-POINTS
+transfer still isn't, nor is automatic point-earning on an online Kiosk
+purchase (the `happy hour` multiplier
 and per-`KioskVariant` `loyaltyPointsEarned`/`loyaltyPointsPer10Percent`
 fields are typed on `Club.loyalty.arena`/`KioskVariant` already, but
 nothing reads them yet — `createKioskCheckoutSession`'s webhook doesn't
-award points) are both still future work — see the planning doc for
-sequencing. A customer drawing a real ticket from their own `credit` is
+award points) — still future work, see the planning doc for sequencing.
+A customer drawing a real ticket from their own `credit` is
 built now, Fáza 3C, next.
 
 **Fáza 3 overview**: a club asked to extend the loyalty program three
@@ -5059,6 +5061,67 @@ fewer points than reserved at checkout`) for the operator to notice,
 rather than erroring. The credit path has no equivalent gap (it's one
 atomic transaction, start to finish), so this is scoped to the card path
 only.
+
+### "Digitálne a online služby" — self-service credit top-up (cash/card) and customer-to-customer transfer
+
+The third tile on `MyAccountPage.tsx` (alongside "Kúpiť lístok" and
+"Rezervovať ľadovú plochu") was a placeholder "coming soon" dialog until
+now — it opens a small menu with three options, each its own step inside
+the same `Dialog` (a plain `digitalServicesStep` state, no separate
+dialogs/routes needed):
+
+- **"Kúpiť kredit v hotovosti"** — needs no new backend at all. It just
+  shows the customer's own personal QR (the exact same `QrCodeDisplay` +
+  `customerNumber` the "your QR" dialog already uses) with instructions
+  to show it to staff — the cashier then uses the Digitálna pokladňa's
+  already-existing "Pripísať kredit" (`topUpCredit`) action, which
+  already queues a confirmation e-mail. This option is purely a
+  discoverability/instructions screen, not a new capability.
+- **"Kúpiť kredit kartou"** (only shown when `club.paymentsEnabled`) —
+  genuinely new: `createCreditTopUpCheckoutSession`
+  (`functions/src/loyalty.ts`) is the flat-euro-amount sibling of
+  `createVoucherCheckoutSession` — no ticket catalog/variant involved at
+  all, just a `creditTopUpOrders` doc (Admin SDK only, same
+  never-client-readable shape as `VoucherOrder`) recording who/how much,
+  then an ordinary Stripe Checkout Session for that amount.
+  `stripeWebhook`'s new `metadata.kind === "creditTopUp"` branch
+  (`functions/src/payments.ts`) mirrors the existing `voucherPurchase`
+  branch's idempotency shape exactly, calling the new
+  `fulfillCreditTopUpOrder` to actually add to `credit` and log a
+  `loyaltyTransactions` row (`type: 'creditTopUp'`, same type the staff
+  cash action already uses — a card top-up and a cash top-up are
+  indistinguishable from the balance's own point of view), then emailing
+  a confirmation via `queueBalanceEmail` (now exported from `loyalty.ts`
+  so `payments.ts` can reuse it instead of duplicating the same HTML
+  shape). The stepper defaults to/steps by `CREDIT_TOP_UP_STEP` (5 €),
+  matching the Digitálna pokladňa's own "5 € is this club's smallest
+  purchasable credit amount" rule.
+- **"Previesť kredit"** — the first real implementation of the
+  `transferIn`/`transferOut` `LoyaltyTransaction` types that were typed
+  ahead of time back in Fáza 2 but never written by anything. `transferCredit`
+  (`functions/src/loyalty.ts`) is customer self-service: the caller (never
+  trusted from the client, always `request.auth.uid`) sends some of their
+  own `credit` to another customer of the *same* club, identified by
+  e-mail (there's no camera/staff involved in this flow, so a QR scan
+  isn't an option — unlike every other customer-lookup in this app).
+  One transaction does both sides of the move and writes both audit rows
+  (`counterpartyUid` pointing at the other side), and both parties get
+  their own confirmation e-mail. Email matching is case-sensitive, exactly
+  as `Customer.email` is stored (never normalized to lowercase at
+  signup) — a documented, accepted gap, same spirit as
+  `customerNumber`'s own "no uniqueness check" note, not a guess papered
+  over. This only ever moves **credit** — transferring loyalty **points**
+  between accounts is still the later increment CLAUDE.md's loyalty notes
+  already flagged as deferred; not asked for in this pass.
+
+Both the card top-up and the transfer reuse the exact same
+`{balance, needed}` `HttpsError` details shape every other "not enough
+points/credit" throw in this app already attaches (see the Digitálna
+pokladňa's own `getInsufficientDetails` note) — `MyAccountPage.tsx` keeps
+its own small copy of that helper rather than importing
+`DigitalCashRegisterPage.tsx`'s (a customer-facing page pulling from a
+staff-only admin page would be an odd dependency), showing the real
+current balance and what was needed instead of a generic error dump.
 
 ### "Digitálna pokladňa" — the staff-operated cash register, QR scanned LAST
 

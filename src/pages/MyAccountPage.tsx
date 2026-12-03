@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router-dom'
-import { QrCode, Ticket, Snowflake, Smartphone, Pencil } from 'lucide-react'
+import { FirebaseError } from 'firebase/app'
+import { QrCode, Ticket, Snowflake, Smartphone, Pencil, ChevronLeft, Wallet, CreditCard, ArrowLeftRight } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useClubData } from '@/hooks/useClubData'
 import { fetchKioskProducts } from '@/lib/kiosk'
-import { drawCreditVoucher, payForVoucherByCard, RedemptionChoice } from '@/lib/loyalty'
+import { drawCreditVoucher, payForVoucherByCard, payForCreditTopUpByCard, transferCredit, RedemptionChoice } from '@/lib/loyalty'
 import { fetchCustomer, updateCustomerProfile } from '@/lib/customers'
 import { KioskProduct, KioskVariant } from '@/types'
 import { Button } from '@/components/ui/button'
@@ -18,6 +19,81 @@ interface FlatVariant {
   key: string
   productName: string
   variant: KioskVariant
+}
+
+// "Kúpiť kredit v hotovosti/kartou" + "Previesť kredit", under the
+// "Digitálne a online služby" tile — see CLAUDE.md's loyalty-program
+// notes. 5 € matches the Digitálna pokladňa's own CREDIT_TOP_UP_STEP
+// (the club's smallest purchasable credit amount); a transfer moves
+// already-owned credit, not a new purchase, so it steps by a plain 1 €
+// instead.
+const CREDIT_TOP_UP_STEP = 5
+const MIN_CREDIT_TOP_UP = 5
+const TRANSFER_STEP = 1
+const MIN_TRANSFER = 1
+
+type DigitalServicesStep = 'menu' | 'cash' | 'card' | 'transfer'
+
+// Same shape functions/src/loyalty.ts attaches to every "not enough
+// points/credit" HttpsError — see DigitalCashRegisterPage.tsx's own
+// identical helper, which this mirrors for the same reason (a dedicated
+// "you don't have enough" message instead of a generic error dump).
+function getInsufficientDetails(err: unknown): { balance: number; needed: number } | null {
+  if (!(err instanceof FirebaseError)) return null
+  const details = (err as FirebaseError & { details?: unknown }).details
+  if (
+    details &&
+    typeof details === 'object' &&
+    typeof (details as { balance?: unknown }).balance === 'number' &&
+    typeof (details as { needed?: unknown }).needed === 'number'
+  ) {
+    return { balance: (details as { balance: number }).balance, needed: (details as { needed: number }).needed }
+  }
+  return null
+}
+
+// A small, reusable −/amount/+ stepper for a euro amount — same visual
+// language as the per-ticket-row steppers in the buy-ticket dialog
+// below, just bigger (this is the one thing its own screen is for,
+// not a secondary row among several).
+function AmountStepper({
+  value,
+  step,
+  min,
+  onChange,
+  suffix
+}: {
+  value: number
+  step: number
+  min: number
+  onChange: (next: number) => void
+  suffix: string
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className="flex items-center justify-center gap-5 py-2">
+      <button
+        type="button"
+        aria-label={t('customer.decreaseAmount')}
+        disabled={value <= min}
+        onClick={() => onChange(Math.max(min, value - step))}
+        className="h-12 w-12 shrink-0 rounded-full border-2 border-border flex items-center justify-center text-white text-xl font-semibold disabled:opacity-30"
+      >
+        −
+      </button>
+      <span className="text-3xl font-extrabold text-primary tabular-nums min-w-[90px] text-center">
+        {value} {suffix}
+      </span>
+      <button
+        type="button"
+        aria-label={t('customer.increaseAmount')}
+        onClick={() => onChange(value + step)}
+        className="h-12 w-12 shrink-0 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xl font-semibold"
+      >
+        +
+      </button>
+    </div>
+  )
 }
 
 // A plain full-width row tile, matching the "rest of this screen looks
@@ -98,20 +174,34 @@ export default function MyAccountPage() {
 
   const [ticketDialogOpen, setTicketDialogOpen] = useState(false)
   const [qrDialogOpen, setQrDialogOpen] = useState(false)
-  const [comingSoonOpen, setComingSoonOpen] = useState(false)
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [editName, setEditName] = useState('')
   const [editPhone, setEditPhone] = useState('')
   const [editSaving, setEditSaving] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
 
+  // "Digitálne a online služby" — kúpiť kredit (hotovosť/karta) alebo
+  // previesť kredit inému zákazníkovi.
+  const [digitalServicesOpen, setDigitalServicesOpen] = useState(false)
+  const [digitalServicesStep, setDigitalServicesStep] = useState<DigitalServicesStep>('menu')
+  const [creditTopUpAmount, setCreditTopUpAmount] = useState(MIN_CREDIT_TOP_UP)
+  const [creditTopUpSubmitting, setCreditTopUpSubmitting] = useState(false)
+  const [creditTopUpError, setCreditTopUpError] = useState<string | null>(null)
+  const [creditTopUpSuccess, setCreditTopUpSuccess] = useState<string | null>(null)
+  const [transferEmail, setTransferEmail] = useState('')
+  const [transferAmount, setTransferAmount] = useState(MIN_TRANSFER)
+  const [transferSubmitting, setTransferSubmitting] = useState(false)
+  const [transferError, setTransferError] = useState<string | null>(null)
+  const [transferSuccess, setTransferSuccess] = useState<string | null>(null)
+
   useEffect(() => setCustomer(authCustomer), [authCustomer])
 
-  // Stripe's own return from createVoucherCheckoutSession — see
-  // lib/loyalty.ts's payForVoucherByCard. The webhook (not this page)
-  // does the actual voucher creation/email, so this is just a plain
-  // acknowledgement; clearing the param keeps a page refresh from
-  // re-showing it.
+  // Stripe's own return from createVoucherCheckoutSession/
+  // createCreditTopUpCheckoutSession — see lib/loyalty.ts's
+  // payForVoucherByCard/payForCreditTopUpByCard. The webhook (not this
+  // page) does the actual voucher/credit crediting, so this is just a
+  // plain acknowledgement; clearing the params keeps a page refresh from
+  // re-showing them.
   useEffect(() => {
     const voucherOrder = searchParams.get('voucherOrder')
     if (voucherOrder === 'success') {
@@ -121,8 +211,20 @@ export default function MyAccountPage() {
       setDrawError(t('customer.cardPayCancelled'))
       setTicketDialogOpen(true)
     }
-    if (voucherOrder) {
+    const creditTopUp = searchParams.get('creditTopUp')
+    if (creditTopUp === 'success') {
+      setCreditTopUpSuccess(t('customer.creditTopUpCardSuccess'))
+      setDigitalServicesOpen(true)
+      setDigitalServicesStep('card')
+      if (customer) fetchCustomer(customer.uid).then((fresh) => fresh && setCustomer(fresh))
+    } else if (creditTopUp === 'cancelled') {
+      setCreditTopUpError(t('customer.cardPayCancelled'))
+      setDigitalServicesOpen(true)
+      setDigitalServicesStep('card')
+    }
+    if (voucherOrder || creditTopUp) {
       searchParams.delete('voucherOrder')
+      searchParams.delete('creditTopUp')
       setSearchParams(searchParams, { replace: true })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -295,6 +397,63 @@ export default function MyAccountPage() {
     }
   }
 
+  const openDigitalServices = () => {
+    setDigitalServicesStep('menu')
+    setCreditTopUpError(null)
+    setCreditTopUpSuccess(null)
+    setTransferError(null)
+    setTransferSuccess(null)
+    setDigitalServicesOpen(true)
+  }
+
+  const handleBuyCreditByCard = async () => {
+    if (!club) return
+    setCreditTopUpError(null)
+    setCreditTopUpSuccess(null)
+    setCreditTopUpSubmitting(true)
+    try {
+      // Redirects the browser to Stripe — nothing more happens here.
+      await payForCreditTopUpByCard(club.id, creditTopUpAmount)
+    } catch (err) {
+      console.error('Create credit top-up checkout session failed:', err)
+      setCreditTopUpError(err instanceof Error ? err.message : t('customer.drawError'))
+      setCreditTopUpSubmitting(false)
+    }
+  }
+
+  const handleTransferCredit = async () => {
+    if (!club) return
+    const email = transferEmail.trim()
+    if (!email || transferAmount < 1) {
+      setTransferError(t('customer.transferInvalid'))
+      return
+    }
+    if (email === customer.email) {
+      setTransferError(t('customer.transferSelf'))
+      return
+    }
+    setTransferError(null)
+    setTransferSuccess(null)
+    setTransferSubmitting(true)
+    try {
+      const newBalance = await transferCredit(club.id, email, transferAmount)
+      setCustomer((c) => (c ? { ...c, credit: newBalance } : c))
+      setTransferSuccess(t('customer.transferSuccess', { amount: transferAmount.toFixed(2), email }))
+      setTransferEmail('')
+      setTransferAmount(MIN_TRANSFER)
+    } catch (err) {
+      console.error('Transfer credit failed:', err)
+      const details = getInsufficientDetails(err)
+      if (details) {
+        setTransferError(t('customer.notEnoughCredit', { balance: details.balance.toFixed(2), needed: details.needed.toFixed(2) }))
+      } else {
+        setTransferError(err instanceof Error ? err.message : t('customer.transferError'))
+      }
+    } finally {
+      setTransferSubmitting(false)
+    }
+  }
+
   return (
     <div className="h-full flex flex-col overflow-hidden">
       <div className="content-container max-w-sm mx-auto w-full flex-1 min-h-0 flex flex-col py-4 gap-3">
@@ -318,7 +477,7 @@ export default function MyAccountPage() {
         <div className="flex-1 min-h-0 flex flex-col justify-center gap-3">
           <HubTile icon={<Ticket className="h-5 w-5" />} label={t('customer.buyTicket')} onClick={() => setTicketDialogOpen(true)} />
           <HubTile icon={<Snowflake className="h-5 w-5" />} label={t('hub.reserveRink')} to="/book" />
-          <HubTile icon={<Smartphone className="h-5 w-5" />} label={t('customer.digitalServices')} onClick={() => setComingSoonOpen(true)} />
+          <HubTile icon={<Smartphone className="h-5 w-5" />} label={t('customer.digitalServices')} onClick={openDigitalServices} />
         </div>
 
         <div className="shrink-0 flex items-center justify-center">
@@ -347,12 +506,100 @@ export default function MyAccountPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={comingSoonOpen} onOpenChange={setComingSoonOpen}>
-        <DialogContent className="max-w-xs">
+      <Dialog open={digitalServicesOpen} onOpenChange={setDigitalServicesOpen}>
+        <DialogContent className="max-w-sm max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-white">{t('customer.digitalServices')}</DialogTitle>
           </DialogHeader>
-          <p className="text-text-secondary text-sm">{t('hub.comingSoon')}</p>
+
+          {digitalServicesStep !== 'menu' && (
+            <button
+              type="button"
+              onClick={() => setDigitalServicesStep('menu')}
+              className="flex items-center gap-1 text-text-muted text-sm hover:text-primary -mt-1"
+            >
+              <ChevronLeft className="h-4 w-4" /> {t('common.back')}
+            </button>
+          )}
+
+          {digitalServicesStep === 'menu' && (
+            <div className="flex flex-col gap-2">
+              <HubTile icon={<Wallet className="h-5 w-5" />} label={t('customer.buyCreditCash')} onClick={() => setDigitalServicesStep('cash')} />
+              {club?.paymentsEnabled && (
+                <HubTile
+                  icon={<CreditCard className="h-5 w-5" />}
+                  label={t('customer.buyCreditCard')}
+                  onClick={() => setDigitalServicesStep('card')}
+                />
+              )}
+              <HubTile
+                icon={<ArrowLeftRight className="h-5 w-5" />}
+                label={t('customer.transferCreditMenu')}
+                onClick={() => setDigitalServicesStep('transfer')}
+              />
+            </div>
+          )}
+
+          {digitalServicesStep === 'cash' && (
+            <div className="flex flex-col items-center gap-3">
+              <p className="text-text-secondary text-sm text-center">{t('customer.cashTopUpInstructions')}</p>
+              <QrCodeDisplay
+                value={customer.customerNumber}
+                filename={`vernostna-karta-${customer.customerNumber}.png`}
+                label={t('customer.yourNumber', { number: customer.customerNumber })}
+                size={180}
+              />
+            </div>
+          )}
+
+          {digitalServicesStep === 'card' && (
+            <div className="space-y-3">
+              {creditTopUpError && <p className="text-status-danger text-sm">{creditTopUpError}</p>}
+              {creditTopUpSuccess && <p className="text-status-success text-sm">{creditTopUpSuccess}</p>}
+              <p className="text-text-secondary text-sm">{t('customer.creditTopUpCardIntro')}</p>
+              <AmountStepper
+                value={creditTopUpAmount}
+                step={CREDIT_TOP_UP_STEP}
+                min={MIN_CREDIT_TOP_UP}
+                onChange={setCreditTopUpAmount}
+                suffix="€"
+              />
+              <Button
+                type="button"
+                disabled={creditTopUpSubmitting}
+                onClick={handleBuyCreditByCard}
+                className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+              >
+                {creditTopUpSubmitting ? t('customer.drawing') : t('customer.payByCard')}
+              </Button>
+            </div>
+          )}
+
+          {digitalServicesStep === 'transfer' && (
+            <div className="space-y-3">
+              {transferError && <p className="text-status-danger text-sm">{transferError}</p>}
+              {transferSuccess && <p className="text-status-success text-sm">{transferSuccess}</p>}
+              <div>
+                <Label htmlFor="transferEmail" className="text-white">{t('customer.transferRecipientEmail')}</Label>
+                <Input
+                  id="transferEmail"
+                  type="email"
+                  value={transferEmail}
+                  onChange={(e) => setTransferEmail(e.target.value)}
+                  className="bg-background-dark border-border text-white"
+                />
+              </div>
+              <AmountStepper value={transferAmount} step={TRANSFER_STEP} min={MIN_TRANSFER} onChange={setTransferAmount} suffix="€" />
+              <Button
+                type="button"
+                disabled={transferSubmitting}
+                onClick={handleTransferCredit}
+                className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+              >
+                {transferSubmitting ? t('customer.transferring') : t('customer.transferButton')}
+              </Button>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
