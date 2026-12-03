@@ -13,6 +13,7 @@ import { KioskProduct, KioskVariant } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import BackButton from '@/components/BackButton'
 
 interface VariantRow {
@@ -50,6 +51,15 @@ const EMPTY_VARIANT_ROW: VariantRow = { name: '', price: '', points: '' }
  * — no grey `.arena-card`/`bg-background-dark` panels, just a plain
  * border that lights up on hover, with spacing (not a filled background)
  * doing the grouping.
+ *
+ * The add/edit form lives in a `Dialog` popup (triggered by a button up
+ * near the kiosk-preview link, and by "Upraviť" on any product row)
+ * rather than sitting inline at the bottom of the page — it used to be a
+ * normal section there, which meant scrolling all the way down past a
+ * long product list just to add or edit one. Same "popup instead of an
+ * off-screen inline form" fix `FreeIceSlotEditModal.tsx` already applied
+ * to the sibling free-ice-slot admin page (see CLAUDE.md's own note on
+ * that fix).
  */
 export default function AdminKioskPage() {
   const { t } = useTranslation()
@@ -65,6 +75,7 @@ export default function AdminKioskPage() {
   const [variantRows, setVariantRows] = useState<VariantRow[]>([{ ...EMPTY_VARIANT_ROW }])
   const [busy, setBusy] = useState(false)
   const [togglingId, setTogglingId] = useState<string | null>(null)
+  const [formOpen, setFormOpen] = useState(false)
 
   const refresh = async () => {
     if (!club) return
@@ -87,6 +98,11 @@ export default function AdminKioskPage() {
     setVariantRows([{ ...EMPTY_VARIANT_ROW }])
   }
 
+  const openAddDialog = () => {
+    resetForm()
+    setFormOpen(true)
+  }
+
   const handleEdit = (product: KioskProduct & { id: string }) => {
     setEditingId(product.id)
     setName(product.name)
@@ -98,6 +114,7 @@ export default function AdminKioskPage() {
         points: v.loyaltyPointsEarned !== undefined ? String(v.loyaltyPointsEarned) : ''
       }))
     )
+    setFormOpen(true)
   }
 
   const handleVariantChange = (index: number, field: 'name' | 'price' | 'points', value: string) => {
@@ -151,6 +168,7 @@ export default function AdminKioskPage() {
         })
       }
       resetForm()
+      setFormOpen(false)
       await refresh()
     } finally {
       setBusy(false)
@@ -170,7 +188,10 @@ export default function AdminKioskPage() {
   const handleDelete = async (product: KioskProduct & { id: string }) => {
     if (!window.confirm(t('kiosk.confirmDelete', { name: product.name }))) return
     await deleteKioskProduct(product.id)
-    if (editingId === product.id) resetForm()
+    if (editingId === product.id) {
+      resetForm()
+      setFormOpen(false)
+    }
     await refresh()
   }
 
@@ -187,12 +208,17 @@ export default function AdminKioskPage() {
   return (
     <div className="content-container py-6 space-y-6 max-w-2xl mx-auto">
       <BackButton fallback="/admin" />
-      <div>
-        <h1 className="text-2xl font-bold text-white">{t('kiosk.title')}</h1>
-        <p className="text-text-secondary text-sm mt-1">{t('kiosk.intro')}</p>
-        <a href="/kiosk" target="_blank" rel="noreferrer" className="inline-block mt-2 text-primary hover:text-primary-gold text-sm underline">
-          {t('kiosk.openKiosk')}
-        </a>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-white">{t('kiosk.title')}</h1>
+          <p className="text-text-secondary text-sm mt-1">{t('kiosk.intro')}</p>
+          <a href="/kiosk" target="_blank" rel="noreferrer" className="inline-block mt-2 text-primary hover:text-primary-gold text-sm underline">
+            {t('kiosk.openKiosk')}
+          </a>
+        </div>
+        <Button type="button" onClick={openAddDialog} className="shrink-0 bg-primary hover:bg-primary-gold text-primary-foreground">
+          {t('kiosk.addProduct')}
+        </Button>
       </div>
 
       {clubLoading || loading ? (
@@ -260,76 +286,91 @@ export default function AdminKioskPage() {
         </div>
       )}
 
-      <div className="rounded-xl border border-border px-4 py-4 space-y-4">
-        <h2 className="text-white font-semibold text-base">{editingId ? t('kiosk.editProduct') : t('kiosk.newProduct')}</h2>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="kioskName">{t('kiosk.productName')}</Label>
-            <Input
-              id="kioskName"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={t('kiosk.productNamePlaceholder')}
-            />
-          </div>
+      <Dialog
+        open={formOpen}
+        onOpenChange={(open) => {
+          setFormOpen(open)
+          if (!open) resetForm()
+        }}
+      >
+        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-white">{editingId ? t('kiosk.editProduct') : t('kiosk.newProduct')}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="kioskName">{t('kiosk.productName')}</Label>
+              <Input
+                id="kioskName"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t('kiosk.productNamePlaceholder')}
+              />
+            </div>
 
-          <div className="space-y-2">
-            <Label>{t('kiosk.variants')}</Label>
-            <p className="text-text-muted text-xs">{t('kiosk.variantPointsHint')}</p>
-            {variantRows.map((row, index) => (
-              <div key={index} className="flex items-center gap-2">
-                <Input
-                  value={row.name}
-                  onChange={(e) => handleVariantChange(index, 'name', e.target.value)}
-                  placeholder={t('kiosk.variantNamePlaceholder')}
-                  className="flex-1"
-                />
-                <Input
-                  value={row.price}
-                  onChange={(e) => handleVariantChange(index, 'price', e.target.value)}
-                  placeholder="3,50"
-                  className="w-24 mono"
-                  inputMode="decimal"
-                />
-                <span className="text-text-muted text-sm">€</span>
-                <Input
-                  value={row.points}
-                  onChange={(e) => handleVariantChange(index, 'points', e.target.value)}
-                  placeholder={t('kiosk.variantPointsPlaceholder')}
-                  className="w-16 mono"
-                  inputMode="numeric"
-                  aria-label={t('kiosk.variantPointsPlaceholder')}
-                />
-                <span className="text-text-muted text-sm">{t('kiosk.pointsSuffix')}</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleRemoveVariantRow(index)}
-                  disabled={variantRows.length <= 1}
-                  aria-label={t('kiosk.removeVariant')}
-                >
-                  ×
-                </Button>
-              </div>
-            ))}
-            <Button type="button" variant="outline" size="sm" onClick={handleAddVariantRow}>
-              {t('kiosk.addVariant')}
-            </Button>
-          </div>
+            <div className="space-y-2">
+              <Label>{t('kiosk.variants')}</Label>
+              <p className="text-text-muted text-xs">{t('kiosk.variantPointsHint')}</p>
+              {variantRows.map((row, index) => (
+                <div key={index} className="flex items-center gap-2">
+                  <Input
+                    value={row.name}
+                    onChange={(e) => handleVariantChange(index, 'name', e.target.value)}
+                    placeholder={t('kiosk.variantNamePlaceholder')}
+                    className="flex-1"
+                  />
+                  <Input
+                    value={row.price}
+                    onChange={(e) => handleVariantChange(index, 'price', e.target.value)}
+                    placeholder="3,50"
+                    className="w-24 mono"
+                    inputMode="decimal"
+                  />
+                  <span className="text-text-muted text-sm">€</span>
+                  <Input
+                    value={row.points}
+                    onChange={(e) => handleVariantChange(index, 'points', e.target.value)}
+                    placeholder={t('kiosk.variantPointsPlaceholder')}
+                    className="w-16 mono"
+                    inputMode="numeric"
+                    aria-label={t('kiosk.variantPointsPlaceholder')}
+                  />
+                  <span className="text-text-muted text-sm">{t('kiosk.pointsSuffix')}</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleRemoveVariantRow(index)}
+                    disabled={variantRows.length <= 1}
+                    aria-label={t('kiosk.removeVariant')}
+                  >
+                    ×
+                  </Button>
+                </div>
+              ))}
+              <Button type="button" variant="outline" size="sm" onClick={handleAddVariantRow}>
+                {t('kiosk.addVariant')}
+              </Button>
+            </div>
 
-          <div className="flex gap-2">
-            <Button type="submit" disabled={!canSubmit} className="bg-primary hover:bg-primary-gold text-primary-foreground">
-              {busy ? t('common.saving') : editingId ? t('common.save') : t('kiosk.addProduct')}
-            </Button>
-            {editingId && (
-              <Button type="button" variant="outline" onClick={resetForm}>
+            <div className="flex gap-2">
+              <Button type="submit" disabled={!canSubmit} className="bg-primary hover:bg-primary-gold text-primary-foreground">
+                {busy ? t('common.saving') : editingId ? t('common.save') : t('kiosk.addProduct')}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setFormOpen(false)
+                  resetForm()
+                }}
+              >
                 {t('common.cancel')}
               </Button>
-            )}
-          </div>
-        </form>
-      </div>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
