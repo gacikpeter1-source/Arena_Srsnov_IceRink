@@ -334,7 +334,7 @@ export default function MyAccountPage() {
       </div>
 
       <Dialog open={qrDialogOpen} onOpenChange={setQrDialogOpen}>
-        <DialogContent className="max-w-xs flex flex-col items-center">
+        <DialogContent className="max-w-sm flex flex-col items-center">
           <DialogHeader>
             <DialogTitle className="text-white text-center">{t('customer.yourQr')}</DialogTitle>
           </DialogHeader>
@@ -342,6 +342,7 @@ export default function MyAccountPage() {
             value={customer.customerNumber}
             filename={`vernostna-karta-${customer.customerNumber}.png`}
             label={t('customer.yourNumber', { number: customer.customerNumber })}
+            size={240}
           />
         </DialogContent>
       </Dialog>
