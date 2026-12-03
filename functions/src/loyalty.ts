@@ -291,13 +291,21 @@ async function findKioskVariant(
   db: FirebaseFirestore.Firestore,
   clubId: string,
   kioskVariantId: string
-): Promise<{ productName: string; variantName: string; price: number }> {
+): Promise<{ productName: string; variantName: string; price: number; loyaltyPointsEarned?: number }> {
   const snap = await db.collection("kioskProducts").where("clubId", "==", clubId).get();
   for (const doc of snap.docs) {
-    const product = doc.data() as { name?: string; variants?: { id: string; name: string; price: number }[] };
+    const product = doc.data() as {
+      name?: string;
+      variants?: { id: string; name: string; price: number; loyaltyPointsEarned?: number }[];
+    };
     const variant = product.variants?.find((v) => v.id === kioskVariantId);
     if (variant) {
-      return { productName: product.name ?? "", variantName: variant.name, price: variant.price };
+      return {
+        productName: product.name ?? "",
+        variantName: variant.name,
+        price: variant.price,
+        ...(variant.loyaltyPointsEarned ? { loyaltyPointsEarned: variant.loyaltyPointsEarned } : {})
+      };
     }
   }
   throw new HttpsError("not-found", "Ticket type not found.");
@@ -714,11 +722,17 @@ async function performCreditVoucherDraw(
     throw new HttpsError("permission-denied", "Club mismatch.");
   }
 
-  const { productName, variantName, price } = await findKioskVariant(db, clubId, kioskVariantId);
+  const { productName, variantName, price, loyaltyPointsEarned } = await findKioskVariant(db, clubId, kioskVariantId);
   const loyaltyConfig = await fetchArenaLoyaltyConfig(db, clubId);
   const pointsAvailable = customer.loyaltyPoints?.arena ?? 0;
   const redemption = computeRedemption(loyaltyConfig, quantity, price, redemptionMode, redeemUnits, tierPercent, pointsAvailable);
   const expiresAt = Timestamp.fromMillis(Date.now() + CREDIT_VOUCHER_EXPIRY_HOURS * 60 * 60 * 1000);
+  // Per-ticket flat rate set on the variant itself (AdminKioskPage.tsx) —
+  // see KioskVariant.loyaltyPointsEarned's own doc comment. Earning and
+  // redemption net into one balance write below rather than two,
+  // since both can apply to the very same purchase (e.g. redeem points
+  // for a free ticket while still earning points on the paid ones).
+  const pointsEarned = Math.max(0, Math.round((loyaltyPointsEarned ?? 0) * quantity));
 
   const voucherRefs = Array.from({ length: quantity }, () => db.collection("creditVouchers").doc());
   const tokens = voucherRefs.map(() => generateToken());
@@ -737,9 +751,10 @@ async function performCreditVoucherDraw(
       throw new HttpsError("failed-precondition", "Not enough points.", { balance: currentPoints, needed: redemption.pointsNeeded });
     }
     const updatedCredit = currentCredit - redemption.totalAmount;
+    const pointsDelta = pointsEarned - redemption.pointsNeeded;
     tx.update(customerRef, {
       credit: updatedCredit,
-      ...(redemption.pointsNeeded > 0 ? { "loyaltyPoints.arena": currentPoints - redemption.pointsNeeded } : {})
+      ...(pointsDelta !== 0 ? { "loyaltyPoints.arena": currentPoints + pointsDelta } : {})
     });
     createVoucherDocsInTx(tx, voucherRefs, tokens, {
       clubId,
@@ -770,6 +785,16 @@ async function performCreditVoucherDraw(
         createdAt: Timestamp.now()
       });
     }
+    if (pointsEarned > 0) {
+      tx.create(db.collection("loyaltyTransactions").doc(), {
+        clubId,
+        uid: customerRef.id,
+        domain: "arena",
+        type: "earn",
+        amount: pointsEarned,
+        createdAt: Timestamp.now()
+      });
+    }
     return updatedCredit;
   });
 
@@ -784,6 +809,7 @@ async function performCreditVoucherDraw(
           ? `<p>Uplatnili ste <strong>${redemption.pointsNeeded} bodov</strong> — <strong>${redemption.freeTicketCount}</strong> z nich bolo zadarmo.</p>`
           : `<p>Uplatnili ste <strong>${redemption.pointsNeeded} bodov</strong> za zľavu <strong>${redemption.discountPercent}%</strong>.</p>`
         : "";
+    const earnedLine = pointsEarned > 0 ? `<p>Získali ste <strong>${pointsEarned} bodov</strong> za tento nákup.</p>` : "";
     await emailVouchers(db, {
       appOrigin,
       clubName,
@@ -797,6 +823,7 @@ async function performCreditVoucherDraw(
       paymentSummaryHtml: `
           <p>Vymenili ste <strong>${redemption.totalAmount.toFixed(2).replace(".", ",")} €</strong> kreditu za <strong>${quantity} ${quantityWord}</strong> (${productName} — ${variantName}).</p>
           ${redemptionLine}
+          ${earnedLine}
           <p>Nevyužitá vstupenka sa po uplynutí platnosti vráti späť na váš kredit.</p>
           <p>Aktuálny kredit: <strong>${newBalance.toFixed(2).replace(".", ",")} €</strong></p>`
     });
@@ -936,7 +963,7 @@ export const createVoucherCheckoutSession = onCall({ secrets: [stripeSecretKey] 
     throw new HttpsError("failed-precondition", "Payments are not enabled for this club.");
   }
 
-  const { productName, variantName, price } = await findKioskVariant(db, clubId, kioskVariantId);
+  const { productName, variantName, price, loyaltyPointsEarned } = await findKioskVariant(db, clubId, kioskVariantId);
   const pointsAvailable = customer.loyaltyPoints?.arena ?? 0;
   const redemption = computeRedemption(club.loyalty?.arena, quantity, price, redemptionMode, redeemUnits, tierPercent, pointsAvailable);
   if (redemption.totalAmount <= 0) {
@@ -959,6 +986,11 @@ export const createVoucherCheckoutSession = onCall({ secrets: [stripeSecretKey] 
     ...(redemption.pointsNeeded > 0 ? { pointsRedeemed: redemption.pointsNeeded } : {}),
     ...(redemption.freeTicketCount > 0 ? { freeTicketCount: redemption.freeTicketCount } : {}),
     ...(redemption.discountPercent > 0 ? { discountPercent: redemption.discountPercent } : {}),
+    // Snapshotted at checkout-creation time, same reasoning every other
+    // purchase-time field on this doc already follows (productName,
+    // unitPrice, ...) — fulfillVoucherOrder reads it back from here
+    // rather than re-querying the kiosk catalog once payment succeeds.
+    ...(loyaltyPointsEarned ? { loyaltyPointsEarned } : {}),
     totalAmount: redemption.totalAmount,
     status: "pending",
     createdAt: Timestamp.now()
@@ -1020,30 +1052,36 @@ export async function fulfillVoucherOrder(
     freeTicketCount?: number;
     pointsRedeemed?: number;
     discountPercent?: number;
+    loyaltyPointsEarned?: number;
     totalAmount: number;
   },
   paymentIntentId: string | null
-): Promise<{ vouchers: { id: string; token: string }[]; expiresAt: Date }> {
+): Promise<{ vouchers: { id: string; token: string }[]; expiresAt: Date; pointsEarned: number }> {
   const orderRef = db.doc(`voucherOrders/${order.id}`);
 
+  // Per-ticket flat rate snapshotted on the order at checkout time (see
+  // createVoucherCheckoutSession) — same reasoning performCreditVoucherDraw's
+  // own pointsEarned already documents.
+  const pointsEarned = Math.max(0, Math.round((order.loyaltyPointsEarned ?? 0) * order.quantity));
+
   // Firestore transactions require every read before any write — the
-  // points balance (if any) must be read here, before the writes below,
-  // even though it reads slightly out of the order this function
-  // otherwise documents its steps in.
+  // points balance (if either redeeming or earning applies) must be read
+  // here, before the writes below, even though it reads slightly out of
+  // the order this function otherwise documents its steps in.
   const customerRef = db.doc(`customers/${order.uid}`);
-  const currentPoints = order.pointsRedeemed
-    ? ((await tx.get(customerRef)).data()?.loyaltyPoints?.arena as number | undefined) ?? 0
-    : 0;
+  const needsPointsRead = Boolean(order.pointsRedeemed) || pointsEarned > 0;
+  const currentPoints = needsPointsRead ? ((await tx.get(customerRef)).data()?.loyaltyPoints?.arena as number | undefined) ?? 0 : 0;
 
   tx.update(orderRef, { status: "paid", paidAt: Timestamp.now(), ...(paymentIntentId ? { paymentIntentId } : {}) });
 
+  let deducted = 0;
   if (order.pointsRedeemed) {
     // The customer already paid real money for these tickets via Stripe —
     // a race that spent the same points elsewhere between checkout and
     // this webhook must never cost them the tickets they already bought.
     // Deduct whatever's actually available (floored at 0) and log the
     // shortfall rather than throwing.
-    const deducted = Math.min(order.pointsRedeemed, currentPoints);
+    deducted = Math.min(order.pointsRedeemed, currentPoints);
     if (deducted !== order.pointsRedeemed) {
       logger.warn("fulfillVoucherOrder: customer had fewer points than reserved at checkout", {
         orderId: order.id,
@@ -1051,17 +1089,30 @@ export async function fulfillVoucherOrder(
         actual: currentPoints
       });
     }
-    tx.update(customerRef, { "loyaltyPoints.arena": currentPoints - deducted });
-    if (deducted > 0) {
-      tx.create(db.collection("loyaltyTransactions").doc(), {
-        clubId: order.clubId,
-        uid: order.uid,
-        domain: "arena",
-        type: "redeem",
-        amount: deducted,
-        createdAt: Timestamp.now()
-      });
-    }
+  }
+  const pointsDelta = pointsEarned - deducted;
+  if (pointsDelta !== 0) {
+    tx.update(customerRef, { "loyaltyPoints.arena": currentPoints + pointsDelta });
+  }
+  if (deducted > 0) {
+    tx.create(db.collection("loyaltyTransactions").doc(), {
+      clubId: order.clubId,
+      uid: order.uid,
+      domain: "arena",
+      type: "redeem",
+      amount: deducted,
+      createdAt: Timestamp.now()
+    });
+  }
+  if (pointsEarned > 0) {
+    tx.create(db.collection("loyaltyTransactions").doc(), {
+      clubId: order.clubId,
+      uid: order.uid,
+      domain: "arena",
+      type: "earn",
+      amount: pointsEarned,
+      createdAt: Timestamp.now()
+    });
   }
 
   const expiresAt = Timestamp.fromMillis(Date.now() + CARD_VOUCHER_VALIDITY_DAYS * 24 * 60 * 60 * 1000);
@@ -1079,7 +1130,7 @@ export async function fulfillVoucherOrder(
     expiresAt
   });
 
-  return { vouchers: voucherRefs.map((ref, i) => ({ id: ref.id, token: tokens[i] })), expiresAt: expiresAt.toDate() };
+  return { vouchers: voucherRefs.map((ref, i) => ({ id: ref.id, token: tokens[i] })), expiresAt: expiresAt.toDate(), pointsEarned };
 }
 
 interface CreateCreditTopUpCheckoutSessionInput {

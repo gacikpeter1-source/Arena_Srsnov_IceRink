@@ -875,6 +875,7 @@ export const stripeWebhook = onRequest({ secrets: [stripeSecretKey, stripeWebhoo
       freeTicketCount?: number;
       pointsRedeemed?: number;
       discountPercent?: number;
+      loyaltyPointsEarned?: number;
       totalAmount: number;
     }
 
@@ -884,7 +885,7 @@ export const stripeWebhook = onRequest({ secrets: [stripeSecretKey, stripeWebhoo
     // only inside the closure above kept narrowing to `never` instead).
     const result = await db.runTransaction<{
       order: PendingVoucherOrder;
-      fulfillment: { vouchers: { id: string; token: string }[]; expiresAt: Date };
+      fulfillment: { vouchers: { id: string; token: string }[]; expiresAt: Date; pointsEarned: number };
     } | null>(async (tx) => {
       const snap = await tx.get(orderRef);
       if (!snap.exists) return null;
@@ -912,6 +913,10 @@ export const stripeWebhook = onRequest({ secrets: [stripeSecretKey, stripeWebhoo
               ? `<p>Uplatnili ste <strong>${finishedOrder.pointsRedeemed} bodov</strong> — <strong>${finishedOrder.freeTicketCount}</strong> z nich bolo zadarmo.</p>`
               : `<p>Uplatnili ste <strong>${finishedOrder.pointsRedeemed} bodov</strong> za zľavu <strong>${finishedOrder.discountPercent}%</strong>.</p>`
             : "";
+          const earnedLine =
+            finishedFulfillment.pointsEarned > 0
+              ? `<p>Získali ste <strong>${finishedFulfillment.pointsEarned} bodov</strong> za tento nákup.</p>`
+              : "";
           await emailVouchers(db, {
             appOrigin,
             clubName,
@@ -924,7 +929,8 @@ export const stripeWebhook = onRequest({ secrets: [stripeSecretKey, stripeWebhoo
             voucherRefsAndTokens: finishedFulfillment.vouchers,
             paymentSummaryHtml: `
               <p>Zaplatili ste kartou <strong>${finishedOrder.totalAmount.toFixed(2).replace(".", ",")} €</strong> za <strong>${finishedOrder.quantity} ${quantityWord}</strong> (${finishedOrder.productName} — ${finishedOrder.variantName}).</p>
-              ${redemptionLine}`
+              ${redemptionLine}
+              ${earnedLine}`
           });
         }
       } catch (err) {

@@ -4876,14 +4876,16 @@ surface the callable's own error (e.g. "nemá dosť bodov") inline.
 **Deferred past Fáza 2, now split across later phases**: a CREDIT
 transfer between accounts by e-mail is now built — see the "Digitálne a
 online služby" section below (`transferCredit`) — but a loyalty-POINTS
-transfer still isn't, nor is automatic point-earning on an online Kiosk
-purchase (the `happy hour` multiplier
-and per-`KioskVariant` `loyaltyPointsEarned`/`loyaltyPointsPer10Percent`
-fields are typed on `Club.loyalty.arena`/`KioskVariant` already, but
-nothing reads them yet — `createKioskCheckoutSession`'s webhook doesn't
-award points) — still future work, see the planning doc for sequencing.
-A customer drawing a real ticket from their own `credit` is
-built now, Fáza 3C, next.
+transfer still isn't. Automatic point-earning on a ticket purchase is
+now also built for the credit-draw/card-voucher paths (see "Automatic
+point-earning per `KioskVariant`" under the "Digitálne a online služby"
+section below) — the `happy hour` multiplier and
+`loyaltyPointsPer10Percent` (café-only redemption, a different field
+from the one that's now wired) are still unused, and the genuinely
+anonymous entrance-kiosk walk-up purchase (`createKioskCheckoutSession`,
+no customer identity at all) still awards nothing — still future work,
+see the planning doc for sequencing. A customer drawing a real ticket
+from their own `credit` is built now, Fáza 3C, next.
 
 **Fáza 3 overview**: a club asked to extend the loyalty program three
 ways — owner-configurable point-earning rules (base rate + happy-hour +
@@ -5122,6 +5124,62 @@ its own small copy of that helper rather than importing
 `DigitalCashRegisterPage.tsx`'s (a customer-facing page pulling from a
 staff-only admin page would be an odd dependency), showing the real
 current balance and what was needed instead of a generic error dump.
+
+### Automatic point-earning per `KioskVariant`, on a ticket purchase
+
+A customer testing the loyalty program noticed that buying a ticket (by
+card or from credit) never actually earned any points — only the staff
+cash-register's own "Pripísať body za vstupenky" action did. This wires
+up the `KioskVariant.loyaltyPointsEarned` field that was typed back when
+the Kiosk/loyalty data model was first drafted but never read by
+anything (see that field's own doc comment in `src/types/index.ts`:
+"awarded once per purchase of this variant... matches the explicit 'kávu
+= +1 bod' flat-rate model").
+
+**Configured per variant, on the same "Kiosk — položky a ceny" page that
+already sets prices.** `AdminKioskPage.tsx`'s variant row gained a third
+input — a plain number, right after the price — for how many points one
+unit of that variant earns; left blank, that variant earns nothing (the
+field stays unset, not `0`, matching the type's own optional semantics).
+Owner/superadmin only, same gate this whole page already has. The
+product list's own variant pill shows a small `+N b.` badge when set, so
+an owner can see the configured rate at a glance without opening the
+edit form.
+
+**Earning happens inside the same transaction that already deducts
+credit/points for the purchase, netted into one balance write, not two.**
+Both purchase paths share the exact same calculation
+(`pointsEarned = Math.round(loyaltyPointsEarned * quantity)`, floored at
+0) and the exact same "combine earn and redeem into one delta" shape:
+- `performCreditVoucherDraw` (shared by `drawCreditVoucher` — customer
+  self-service — and `drawCreditVoucherAsStaff` — the cash register's
+  "Použiť kredit") now computes `pointsDelta = pointsEarned -
+  redemption.pointsNeeded` and writes `loyaltyPoints.arena` once with
+  that net change, logging a separate `'earn'` transaction row alongside
+  the existing `'redeem'` one when both apply to the same purchase (e.g.
+  redeeming points for one free ticket while still earning points on the
+  rest of the quantity).
+- `createVoucherCheckoutSession` (the card-payment sibling) snapshots
+  `loyaltyPointsEarned` onto the `voucherOrders` doc at checkout time —
+  same reasoning every other purchase-time field on that doc already
+  follows (`productName`, `unitPrice`, ...) — so `fulfillVoucherOrder`
+  (called from `stripeWebhook`'s `voucherPurchase` branch once Stripe
+  confirms payment) doesn't need to re-query the kiosk catalog; it
+  applies the identical net-delta logic and now also returns
+  `pointsEarned` so the webhook's own confirmation e-mail can mention it.
+
+Both confirmation e-mails (credit draw and card payment) gained an
+`earnedLine`/"Získali ste N bodov za tento nákup" sentence, shown only
+when `pointsEarned > 0` — a variant with no points configured changes
+nothing about either e-mail.
+
+**Deliberately out of scope for this pass**: the `happyHours` multiplier
+and `loyaltyPointsPer10Percent` (café-only redemption rate, a different
+field from the one this wired up) stay unused, and the genuinely
+anonymous entrance-kiosk walk-up purchase (`createKioskCheckoutSession`,
+no customer identity at all — a different flow from the credit/card
+voucher purchase this pass covers) still never awards anything, since
+there's no customer account to credit there in the first place.
 
 ### "Digitálna pokladňa" — the staff-operated cash register, QR scanned LAST
 

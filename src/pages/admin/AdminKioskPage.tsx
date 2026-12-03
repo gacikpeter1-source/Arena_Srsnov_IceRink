@@ -20,9 +20,15 @@ interface VariantRow {
   id?: string
   name: string
   price: string
+  // Loyalty program — how many points a customer earns for buying one
+  // unit of this variant (see KioskVariant.loyaltyPointsEarned's own
+  // doc comment in src/types/index.ts). Kept as a plain string input
+  // like `price`; blank means "no points for this variant", not 0 —
+  // matches the field's own optional-and-unset-is-inert semantics.
+  points: string
 }
 
-const EMPTY_VARIANT_ROW: VariantRow = { name: '', price: '' }
+const EMPTY_VARIANT_ROW: VariantRow = { name: '', price: '', points: '' }
 
 /**
  * "Kiosk — položky a ceny" — the owner-only backend behind the entrance
@@ -78,10 +84,17 @@ export default function AdminKioskPage() {
   const handleEdit = (product: KioskProduct & { id: string }) => {
     setEditingId(product.id)
     setName(product.name)
-    setVariantRows(product.variants.map((v) => ({ id: v.id, name: v.name, price: String(v.price).replace('.', ',') })))
+    setVariantRows(
+      product.variants.map((v) => ({
+        id: v.id,
+        name: v.name,
+        price: String(v.price).replace('.', ','),
+        points: v.loyaltyPointsEarned !== undefined ? String(v.loyaltyPointsEarned) : ''
+      }))
+    )
   }
 
-  const handleVariantChange = (index: number, field: 'name' | 'price', value: string) => {
+  const handleVariantChange = (index: number, field: 'name' | 'price' | 'points', value: string) => {
     setVariantRows((rows) => rows.map((r, i) => (i === index ? { ...r, [field]: value } : r)))
   }
 
@@ -91,7 +104,18 @@ export default function AdminKioskPage() {
     setVariantRows((rows) => (rows.length > 1 ? rows.filter((_, i) => i !== index) : rows))
 
   const parsedVariants = variantRows
-    .map((r) => ({ id: r.id, name: r.name.trim(), price: parseFloat(r.price.replace(',', '.')) }))
+    .map((r) => {
+      const trimmedPoints = r.points.trim()
+      const parsedPoints = trimmedPoints === '' ? undefined : parseFloat(trimmedPoints.replace(',', '.'))
+      return {
+        id: r.id,
+        name: r.name.trim(),
+        price: parseFloat(r.price.replace(',', '.')),
+        ...(parsedPoints !== undefined && Number.isFinite(parsedPoints) && parsedPoints > 0
+          ? { loyaltyPointsEarned: parsedPoints }
+          : {})
+      }
+    })
     .filter((v) => v.name && Number.isFinite(v.price) && v.price >= 0)
 
   const canSubmit = name.trim().length > 0 && parsedVariants.length > 0 && !busy
@@ -183,6 +207,11 @@ export default function AdminKioskPage() {
                       >
                         {v.name}
                         <span className="text-primary font-semibold mono">{v.price.toFixed(2).replace('.', ',')} €</span>
+                        {!!v.loyaltyPointsEarned && (
+                          <span className="text-status-success font-semibold mono">
+                            {t('kiosk.pointsBadge', { points: v.loyaltyPointsEarned })}
+                          </span>
+                        )}
                       </span>
                     ))}
                   </div>
@@ -242,6 +271,7 @@ export default function AdminKioskPage() {
 
             <div className="space-y-2">
               <Label>{t('kiosk.variants')}</Label>
+              <p className="text-text-muted text-xs">{t('kiosk.variantPointsHint')}</p>
               {variantRows.map((row, index) => (
                 <div key={index} className="flex items-center gap-2">
                   <Input
@@ -258,6 +288,15 @@ export default function AdminKioskPage() {
                     inputMode="decimal"
                   />
                   <span className="text-text-muted text-sm">€</span>
+                  <Input
+                    value={row.points}
+                    onChange={(e) => handleVariantChange(index, 'points', e.target.value)}
+                    placeholder={t('kiosk.variantPointsPlaceholder')}
+                    className="w-16 mono"
+                    inputMode="numeric"
+                    aria-label={t('kiosk.variantPointsPlaceholder')}
+                  />
+                  <span className="text-text-muted text-sm">{t('kiosk.pointsSuffix')}</span>
                   <Button
                     type="button"
                     variant="outline"
