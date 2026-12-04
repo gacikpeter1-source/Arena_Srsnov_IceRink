@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import BackButton from '@/components/BackButton'
+import PrivacyConsentField from '@/components/PrivacyConsentField'
 
 export default function CustomerSignupPage() {
   const { t } = useTranslation()
@@ -16,6 +17,7 @@ export default function CustomerSignupPage() {
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
+  const [consentChecked, setConsentChecked] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   // No navigation to /moj-ucet on success — the real customer doc doesn't
@@ -25,6 +27,10 @@ export default function CustomerSignupPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!consentChecked) {
+      setError(t('customer.consentRequired'))
+      return
+    }
     setError(null)
     setSubmitting(true)
     try {
@@ -116,7 +122,12 @@ export default function CustomerSignupPage() {
                 required
               />
             </div>
-            <Button type="submit" disabled={submitting} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground">
+            <PrivacyConsentField checked={consentChecked} onCheckedChange={setConsentChecked} />
+            <Button
+              type="submit"
+              disabled={submitting || !consentChecked}
+              className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+            >
               {submitting ? t('customer.signingUp') : t('customer.signUp')}
             </Button>
           </form>

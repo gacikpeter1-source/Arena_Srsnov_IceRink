@@ -5638,6 +5638,82 @@ broadest of this section's four items' checks), so a pure trainer with
 no staff role still sees the section header render for this one link,
 same "header only renders when non-empty" principle as before.
 
+## Registration consent notice + self-service account deletion
+
+A club asked for every new customer account to confirm a plain-language
+data-processing notice at signup, and for the "you can cancel anytime"
+claim in that notice to actually be true — no self-service account
+deletion existed for customers at all before this (`deleteStaffAccount`,
+`functions/src/index.ts`, only ever covered `staff` accounts). Both
+landed together specifically so the notice never promises a capability
+the app doesn't actually have.
+
+**The notice itself** (`src/components/PrivacyConsentField.tsx`,
+`customer.consentTitle`/`consentText` in the i18n locales) is a checkbox
+on `CustomerSignupPage.tsx` — not an auto-opening modal the visitor must
+dismiss — with a "(zobraziť podmienky)" link that opens the full text in
+a popup; checking the box (directly, or via the popup's own "Rozumiem a
+súhlasím" button, which checks it and closes the popup in one tap) is
+what actually confirms it, and the submit button stays disabled until it
+is. States, in plain Slovak/English: registration is voluntary; data is
+used only within this app for the club's own purposes and never shared
+outside the organization or with third parties; the account can be
+cancelled at any time, which immediately and permanently erases every
+trace of it; and any remaining loyalty points/credit balance is
+forfeited (not paid out) to the club on cancellation. This is this
+session's own drafting of that policy, not reviewed by a lawyer — worth
+an actual legal review before relying on it, especially the
+forfeiture-of-paid-credit clause, which is a stronger claim than
+forfeiting free-earned points.
+
+`Customer.termsAcceptedAt`/`PendingCustomerSignup.termsAcceptedAt`
+(`src/types/index.ts`) is an ISO timestamp stamped by `AuthContext.
+customerSignup` the moment it runs — not passed in as a parameter — since
+`CustomerSignupPage.tsx` only ever calls it once the checkbox is checked,
+so "this function ran" already implies "consent was just given." Carried
+through finalize (the lazy pending→real `customers/{uid}` doc creation
+on first verified sign-in, see the Loyalty program section's Fáza 1
+notes) exactly like every other pending-signup field already is. Kept as
+proof the notice was shown and confirmed, never read back anywhere in
+the UI; unset on an account created before this field existed, with
+nothing re-prompting such an account to catch up.
+
+**Self-service deletion**: `deleteCustomerAccount`
+(`functions/src/loyalty.ts`, exported from `index.ts`) is a callable that
+always deletes the *caller's own* account (derived from `request.auth.
+uid` via the existing `requireCustomerCaller` helper — no target-uid
+parameter at all, unlike staff deletion, which only an owner/superadmin
+can do to someone else). One batch deletes the real `customers/{uid}`
+doc, every `loyaltyTransactions` row naming that uid (the audit trail —
+deleted outright, not anonymized-and-kept, per explicit "žiadna stopa"
+product direction), and a stray `pendingCustomerSignups/{uid}` doc if one
+somehow still exists; the Firebase Auth account is deleted last,
+tolerating (log-and-continue) an already-gone Auth user the same way
+`deleteStaffAccount` already tolerates one. A single customer's own
+transaction history is always small enough to fit Firestore's 500-write
+batch cap, so unlike the club-wide cleanup jobs elsewhere in this file,
+this needed no chunking.
+
+Deliberately does **not** touch `creditVouchers` naming that uid — an
+already-drawn or card-paid voucher is a real, independent entrance
+ticket (its own QR/token, possibly already scanned at the gate, or still
+a physically valid ticket someone paid real money for), not account data
+living only inside the `customers` doc; deleting an unused one on account
+deletion would void a ticket the customer already paid for. This mirrors
+`CreditVoucher`'s own existing `uid: 'guest'` case — a voucher routinely
+outlives the account (or lack of one) that created it.
+
+`lib/customers.ts`'s `deleteMyAccount()` is the thin client wrapper
+(`httpsCallable`, no arguments). `MyAccountPage.tsx` surfaces it as a
+plain red "Zmazať účet" link at the bottom of the existing account-
+details popup (`editDialogOpen`, the one showing name/email/phone/
+customer number) — clicking it swaps to a dedicated confirm `Dialog`
+restating the irreversibility/forfeiture consequences (not a bare
+`window.confirm()`, since what it says is exactly what the registration
+notice already promised and deserves the same visibility) with its own
+"Natrvalo zmazať účet" button; on success the page calls `logout()` and
+navigates to the hub home `/`.
+
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 
 form patterns, email mechanism (provider/trigger/templates), Tailwind 

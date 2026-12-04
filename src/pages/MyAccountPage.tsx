@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { FirebaseError } from 'firebase/app'
 import { QrCode, Ticket, Snowflake, Smartphone, Pencil, ChevronLeft, Wallet, CreditCard, ArrowLeftRight } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { useClubData } from '@/hooks/useClubData'
 import { fetchKioskProducts } from '@/lib/kiosk'
 import { drawCreditVoucher, payForVoucherByCard, payForCreditTopUpByCard, transferCredit, RedemptionChoice } from '@/lib/loyalty'
-import { fetchCustomer, updateCustomerProfile } from '@/lib/customers'
+import { fetchCustomer, updateCustomerProfile, deleteMyAccount } from '@/lib/customers'
 import { KioskProduct, KioskVariant } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -150,8 +150,9 @@ function HubTile({
 // a online služby" placeholder tile — a bigger feature left for later).
 export default function MyAccountPage() {
   const { t } = useTranslation()
-  const { customer: authCustomer } = useAuth()
+  const { customer: authCustomer, logout } = useAuth()
   const { club } = useClubData()
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
 
   const [customer, setCustomer] = useState(authCustomer)
@@ -179,6 +180,15 @@ export default function MyAccountPage() {
   const [editPhone, setEditPhone] = useState('')
   const [editSaving, setEditSaving] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
+
+  // "Zmazať účet" — a separate confirm dialog, not a bare window.confirm(),
+  // since what it describes (irreversible, forfeits any points/credit
+  // balance) is exactly what PrivacyConsentField.tsx's registration-time
+  // notice already promised; see lib/customers.ts's deleteMyAccount for
+  // what actually gets deleted.
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
   // "Digitálne a online služby" — kúpiť kredit (hotovosť/karta) alebo
   // previesť kredit inému zákazníkovi.
@@ -351,6 +361,20 @@ export default function MyAccountPage() {
       setEditError(err instanceof Error ? err.message : t('customer.drawError'))
     } finally {
       setEditSaving(false)
+    }
+  }
+
+  const handleDeleteAccount = async () => {
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      await deleteMyAccount()
+      await logout()
+      navigate('/')
+    } catch (err) {
+      console.error('Delete customer account failed:', err)
+      setDeleteError(t('customer.deleteAccountError'))
+      setDeleting(false)
     }
   }
 
@@ -680,6 +704,46 @@ export default function MyAccountPage() {
               className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
             >
               {editSaving ? t('customer.drawing') : t('common.save')}
+            </Button>
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteError(null)
+                setEditDialogOpen(false)
+                setDeleteDialogOpen(true)
+              }}
+              className="w-full pt-3 border-t border-border text-status-danger text-sm hover:underline"
+            >
+              {t('customer.deleteAccount')}
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+        <DialogContent className="max-w-xs">
+          <DialogHeader>
+            <DialogTitle className="text-white">{t('customer.deleteAccountWarningTitle')}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            {deleteError && <p className="text-status-danger text-sm">{deleteError}</p>}
+            <p className="text-text-secondary text-sm">{t('customer.deleteAccountWarningText')}</p>
+            <Button
+              type="button"
+              disabled={deleting}
+              onClick={handleDeleteAccount}
+              className="w-full bg-status-danger hover:bg-status-danger/90 text-white"
+            >
+              {deleting ? t('customer.deleting') : t('customer.deleteAccountConfirmButton')}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deleting}
+              onClick={() => setDeleteDialogOpen(false)}
+              className="w-full"
+            >
+              {t('common.cancel')}
             </Button>
           </div>
         </DialogContent>

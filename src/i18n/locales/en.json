@@ -1000,7 +1000,19 @@
     "transferError": "The transfer could not be completed. Please try again.",
     "transferInvalid": "Enter a valid recipient e-mail and amount.",
     "transferSelf": "You can't transfer credit to yourself.",
-    "notEnoughCredit": "You don't have enough credit for this transfer. You have {{balance}} €, you need {{needed}} €."
+    "notEnoughCredit": "You don't have enough credit for this transfer. You have {{balance}} €, you need {{needed}} €.",
+    "consentTitle": "Registration and data processing terms",
+    "consentText": "Registering in this app is entirely voluntary. By creating an account, you voluntarily provide Arena Sršňov with your personal data (name, e-mail, phone number) and agree to the following terms:\n\n• Your data will be used only within this app, solely for the club's own purposes (e.g. bookings, the loyalty program, communication about your account). It will not be shared outside the organization or with any third parties.\n\n• You may cancel your account at any time directly in the app (My account → Delete account). Cancelling immediately and permanently deletes all your personal data and account history in this app — this cannot be undone.\n\n• Any remaining loyalty points or credit balance is not paid out or refunded when the account is cancelled. Such a balance is forfeited for the benefit of Arena Sršňov.\n\n• These terms don't apply to a plain, no-login ice booking — that remains possible without creating a customer account.",
+    "consentCheckboxLabel": "I agree to the registration and data processing terms.",
+    "consentViewLink": "(view terms)",
+    "consentAgreeButton": "I understand and agree",
+    "consentRequired": "You must confirm the data processing terms before registering.",
+    "deleteAccount": "Delete account",
+    "deleteAccountWarningTitle": "Permanently delete your account?",
+    "deleteAccountWarningText": "This permanently and irreversibly deletes your account, including your name, e-mail, phone number, and your entire history in this app. Any remaining loyalty points or credit balance is not refunded and is forfeited for the benefit of Arena Sršňov. This cannot be undone.",
+    "deleteAccountConfirmButton": "Permanently delete account",
+    "deleting": "Deleting account...",
+    "deleteAccountError": "Could not delete the account. Please try again."
   },
   "loyalty": {
     "title": "Loyalty program",

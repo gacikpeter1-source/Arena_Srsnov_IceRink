@@ -92,7 +92,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               name: pending.name,
               phone: pending.phone,
               customerNumber: pending.customerNumber,
-              createdAt: new Date()
+              createdAt: new Date(),
+              termsAcceptedAt: pending.termsAcceptedAt
             }
             await setDoc(doc(db, 'customers', firebaseUser.uid), newCustomer)
             await deleteDoc(doc(db, 'pendingCustomerSignups', firebaseUser.uid))
@@ -174,6 +175,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // signup collected lives in `pendingCustomerSignups` only — never
   // `customers` — so a typo'd/fake e-mail that's never verified never
   // becomes a real customer record.
+  // `termsAcceptedAt` is stamped here, not passed in — CustomerSignupPage.tsx
+  // only ever calls this once the consent checkbox (PrivacyConsentField.tsx)
+  // is checked, so "this function ran" already implies "consent was given
+  // right now". See Customer.termsAcceptedAt's own doc comment for why this
+  // is kept at all.
   const customerSignup = async (email: string, password: string, name: string, phone: string) => {
     const cred = await createUserWithEmailAndPassword(auth, email, password)
     await sendEmailVerification(cred.user, { url: EMAIL_VERIFICATION_RETURN_URL })
@@ -184,7 +190,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       name,
       phone,
       customerNumber: generateCustomerNumber(),
-      createdAt: new Date()
+      createdAt: new Date(),
+      termsAcceptedAt: new Date().toISOString()
     }
     await setDoc(doc(db, 'pendingCustomerSignups', cred.user.uid), pending)
     setPendingEmailVerification(true)

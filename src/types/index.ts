@@ -655,6 +655,13 @@ export interface Customer {
   loyaltyPoints?: { arena?: number }
   credit?: number
   createdAt: Date
+  // ISO timestamp of when this account confirmed the registration-time
+  // consent notice (CustomerSignupPage.tsx — see PrivacyConsentField.tsx)
+  // — kept as proof the notice was actually shown and confirmed, not
+  // read back anywhere in the UI. Unset on an account created before
+  // this notice existed; nothing in this app currently re-prompts such
+  // an account to catch up.
+  termsAcceptedAt?: string
 }
 
 // Audit log entry for every loyalty balance change — written only by the
@@ -840,6 +847,9 @@ export interface PendingCustomerSignup {
   phone: string
   customerNumber: string
   createdAt: Date
+  // Carried straight through to the real Customer doc once finalized —
+  // see Customer.termsAcceptedAt's own doc comment.
+  termsAcceptedAt: string
 }
 
 // ---------------------------------------------------------------------

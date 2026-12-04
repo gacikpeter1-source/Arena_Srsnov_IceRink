@@ -16,6 +16,7 @@
 // increment (see CLAUDE.md's loyalty-program notes) — not asked for yet.
 import * as path from "path";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
+import { getAuth } from "firebase-admin/auth";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { defineSecret } from "firebase-functions/params";
@@ -1422,4 +1423,55 @@ export const expireCreditVouchers = onSchedule("every 1 hours", async () => {
   }
 
   logger.info("Credit voucher expiry finished", { refundedCount });
+});
+
+/**
+ * Self-service "zrušiť účet" — the registration-time consent notice
+ * (CustomerSignupPage.tsx) explicitly promises that cancelling the
+ * account immediately erases every trace of the customer's data, so
+ * this deletes the real `customers/{uid}` doc, every
+ * `loyaltyTransactions` row naming this uid (per explicit product
+ * direction to delete the audit trail too rather than anonymize-and-
+ * keep it — "žiadna stopa" means none), and the Firebase Auth account
+ * itself. A stray `pendingCustomerSignups/{uid}` doc is also cleared,
+ * though it should never actually exist for an already-finalized
+ * account (see that type's own doc comment).
+ *
+ * Deliberately does NOT touch `creditVouchers` naming this uid — an
+ * already-drawn or card-paid voucher is a real, independent entrance
+ * ticket (its own QR/token, possibly already scanned at the gate or
+ * still physically valid), not personal data that only lives inside the
+ * account; deleting an unused one would void a ticket already paid for
+ * with real money or drawn from the customer's own credit. This mirrors
+ * the existing `uid: 'guest'` case `CreditVoucher`'s own doc comment
+ * already documents — a voucher routinely outlives the account that
+ * created it.
+ *
+ * Any remaining `loyaltyPoints`/`credit` balance is simply gone with the
+ * deleted doc, never paid out — exactly what the consent notice states
+ * (the balance is forfeited for the club's benefit, not refunded).
+ */
+export const deleteCustomerAccount = onCall(async (request) => {
+  const db = getFirestore();
+  const customerSnap = await requireCustomerCaller(db, request.auth?.uid);
+  const uid = customerSnap.id;
+
+  // A single customer's own transaction history is always small enough
+  // to fit one batch (Firestore's 500-write cap) — unlike the club-wide
+  // cleanup jobs elsewhere in this file, this never needs chunking.
+  const txSnap = await db.collection("loyaltyTransactions").where("uid", "==", uid).get();
+  const batch = db.batch();
+  txSnap.docs.forEach((d) => batch.delete(d.ref));
+  batch.delete(customerSnap.ref);
+  batch.delete(db.doc(`pendingCustomerSignups/${uid}`));
+  await batch.commit();
+
+  try {
+    await getAuth().deleteUser(uid);
+  } catch (err) {
+    // The Firestore doc (the real account record) is already gone; a
+    // missing/already-deleted Auth user at this point isn't fatal — same
+    // tolerance deleteStaffAccount's own Auth cleanup already accepts.
+    logger.warn("deleteCustomerAccount: Auth user delete failed after Firestore delete", { uid, err: String(err) });
+  }
 });

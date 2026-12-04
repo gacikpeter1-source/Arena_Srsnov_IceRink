@@ -37,7 +37,8 @@ export {
   expireCreditVouchers,
   createVoucherCheckoutSession,
   createGuestVoucherCheckoutSession,
-  createCreditTopUpCheckoutSession
+  createCreditTopUpCheckoutSession,
+  deleteCustomerAccount
 } from "./loyalty";
 
 initializeApp();

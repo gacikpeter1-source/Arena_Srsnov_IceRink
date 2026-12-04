@@ -1000,7 +1000,19 @@
     "transferError": "Prevod sa nepodarilo vykonať. Skúste to znova.",
     "transferInvalid": "Zadajte platný e-mail príjemcu a sumu.",
     "transferSelf": "Nemôžete previesť kredit sám sebe.",
-    "notEnoughCredit": "Nemáte dosť kreditu na tento prevod. Máte {{balance}} €, potrebujete {{needed}} €."
+    "notEnoughCredit": "Nemáte dosť kreditu na tento prevod. Máte {{balance}} €, potrebujete {{needed}} €.",
+    "consentTitle": "Podmienky registrácie a spracovania údajov",
+    "consentText": "Registrácia do tejto aplikácie je úplne dobrovoľná. Vytvorením účtu dobrovoľne poskytujete klubu Arena Sršňov svoje osobné údaje (meno, e-mail, telefónne číslo) a súhlasíte s nasledujúcimi podmienkami:\n\n• Vaše údaje budú použité výlučne v rámci tejto aplikácie, a to len pre potreby klubu Arena Sršňov (napríklad rezervácie, vernostný program, komunikácia o vašom účte). Nebudú zdieľané mimo organizácie ani s akýmikoľvek tretími stranami.\n\n• Svoj účet môžete kedykoľvek zrušiť priamo v aplikácii (Môj účet → Zmazať účet). Zrušením účtu sa okamžite a natrvalo zmažú všetky vaše osobné údaje a história účtu v tejto aplikácii — táto operácia je nevratná a nedá sa vziať späť.\n\n• Prípadný nevyčerpaný zostatok vernostných bodov alebo kreditu sa pri zrušení účtu nepreplatí ani nevracia. Takýto zostatok prepadá v prospech klubu Arena Sršňov.\n\n• Tieto podmienky sa netýkajú bežnej rezervácie ľadovej plochy bez registrácie — tá je a zostáva možná aj bez vytvorenia zákazníckeho účtu.",
+    "consentCheckboxLabel": "Súhlasím s podmienkami registrácie a spracovania údajov.",
+    "consentViewLink": "(zobraziť podmienky)",
+    "consentAgreeButton": "Rozumiem a súhlasím",
+    "consentRequired": "Pred registráciou musíte potvrdiť podmienky spracovania údajov.",
+    "deleteAccount": "Zmazať účet",
+    "deleteAccountWarningTitle": "Natrvalo zmazať účet?",
+    "deleteAccountWarningText": "Týmto natrvalo a nenávratne zmažete svoj účet vrátane mena, e-mailu, telefónneho čísla a celej histórie v tejto aplikácii. Prípadný zostatok vernostných bodov alebo kreditu sa nepreplatí a prepadá v prospech klubu Arena Sršňov. Táto operácia sa nedá vziať späť.",
+    "deleteAccountConfirmButton": "Natrvalo zmazať účet",
+    "deleting": "Mažie sa účet...",
+    "deleteAccountError": "Účet sa nepodarilo zmazať. Skúste to znova."
   },
   "loyalty": {
     "title": "Odmeňovací systém",
