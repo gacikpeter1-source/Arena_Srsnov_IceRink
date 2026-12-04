@@ -604,7 +604,33 @@
     "deactivate": "Deaktivovať {{name}}",
     "confirmDelete": "Zmazať položku \"{{name}}\" z kiosku?",
     "ticketTitle": "Vstupenka z kiosku",
-    "notPaidNotice": "Táto objednávka ešte nie je zaplatená."
+    "notPaidNotice": "Táto objednávka ešte nie je zaplatená.",
+    "itemQrTitle": "QR kód — {{name}}",
+    "itemQrHint": "Vytlačte a umiestnite pri tejto položke. Po naskenovaní sa zákazníkovi otvorí priamo nákup tejto vstupenky."
+  },
+  "kioskBuy": {
+    "notFoundTitle": "Položka nenájdená",
+    "notFoundNotice": "Táto vstupenka momentálne nie je k dispozícii.",
+    "useAccount": "Prihlásený ako {{name}}",
+    "useAccountCta": "Kúpiť z vernostného účtu",
+    "selectVariant": "Vyberte variantu",
+    "quantity": "Počet",
+    "emailLabel": "E-mail",
+    "emailHint": "Na tento e-mail pošleme vaše vstupenky s QR kódmi.",
+    "totalLabel": "Spolu",
+    "payButton": "Zaplatiť kartou",
+    "redirecting": "Presmerúva sa na platbu...",
+    "payError": "Platbu sa nepodarilo spustiť. Skúste to prosím znova.",
+    "cancelled": "Platba bola zrušená.",
+    "paymentsDisabled": "Platba kartou momentálne nie je k dispozícii."
+  },
+  "kioskTickets": {
+    "title": "Vaše vstupenky",
+    "waiting": "Overuje sa platba...",
+    "timedOut": "Platba sa ešte spracúva. Vstupenky vám pošleme e-mailom, len čo bude hotovo.",
+    "emailedNote": "Vstupenky sme vám poslali aj e-mailom.",
+    "ticketLabel": "Vstupenka {{index}}/{{total}}",
+    "printButton": "Vytlačiť"
   },
   "trainerIceLog": {
     "title": "Evidencia trénerov na ľade",

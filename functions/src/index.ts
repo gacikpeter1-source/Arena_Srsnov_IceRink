@@ -36,6 +36,7 @@ export {
   drawCreditVoucherAsStaff,
   expireCreditVouchers,
   createVoucherCheckoutSession,
+  createGuestVoucherCheckoutSession,
   createCreditTopUpCheckoutSession
 } from "./loyalty";
 

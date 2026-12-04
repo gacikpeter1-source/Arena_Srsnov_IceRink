@@ -9,12 +9,14 @@ import {
   setKioskProductActive,
   updateKioskProduct
 } from '@/lib/kiosk'
+import { QrCode } from 'lucide-react'
 import { KioskProduct, KioskVariant } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import BackButton from '@/components/BackButton'
+import QrCodeDisplay from '@/components/QrCodeDisplay'
 
 interface VariantRow {
   id?: string
@@ -60,6 +62,14 @@ const EMPTY_VARIANT_ROW: VariantRow = { name: '', price: '', points: '' }
  * off-screen inline form" fix `FreeIceSlotEditModal.tsx` already applied
  * to the sibling free-ice-slot admin page (see CLAUDE.md's own note on
  * that fix).
+ *
+ * Each product row also has its own QR button — opens a popup with a QR
+ * pointing straight at that product's own `/kiosk/polozka/:id` buy page
+ * (KioskItemBuyPage.tsx), meant to be printed and stuck next to the real
+ * item (a poster, a vending spot, a seat) so a customer can scan it with
+ * their own phone and buy that exact ticket without finding the tablet or
+ * browsing the whole catalog — see CLAUDE.md's "QR vstupenka na položku"
+ * note.
  */
 export default function AdminKioskPage() {
   const { t } = useTranslation()
@@ -76,6 +86,7 @@ export default function AdminKioskPage() {
   const [busy, setBusy] = useState(false)
   const [togglingId, setTogglingId] = useState<string | null>(null)
   const [formOpen, setFormOpen] = useState(false)
+  const [qrProduct, setQrProduct] = useState<(KioskProduct & { id: string }) | null>(null)
 
   const refresh = async () => {
     if (!club) return
@@ -267,6 +278,9 @@ export default function AdminKioskPage() {
                   />
                 </button>
                 <div className="flex gap-1">
+                  <Button type="button" variant="outline" size="sm" onClick={() => setQrProduct(product)} aria-label={t('kiosk.itemQrTitle', { name: product.name })}>
+                    <QrCode className="h-4 w-4" />
+                  </Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => handleEdit(product)}>
                     {t('common.edit')}
                   </Button>
@@ -369,6 +383,25 @@ export default function AdminKioskPage() {
               </Button>
             </div>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!qrProduct} onOpenChange={(open) => !open && setQrProduct(null)}>
+        <DialogContent className="max-w-sm flex flex-col items-center">
+          <DialogHeader>
+            <DialogTitle className="text-white text-center">{t('kiosk.itemQrTitle', { name: qrProduct?.name ?? '' })}</DialogTitle>
+          </DialogHeader>
+          {qrProduct && (
+            <>
+              <p className="text-text-secondary text-sm text-center">{t('kiosk.itemQrHint')}</p>
+              <QrCodeDisplay
+                value={`${window.location.origin}/kiosk/polozka/${qrProduct.id}`}
+                filename={`kiosk-${qrProduct.name.toLowerCase().replace(/\s+/g, '-')}.png`}
+                label={qrProduct.name}
+                size={220}
+              />
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </div>

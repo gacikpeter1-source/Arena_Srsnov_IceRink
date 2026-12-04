@@ -5417,6 +5417,144 @@ than also being forced to fill the screen — those naturally fit a tablet
 viewport without stretching, and the `overflow-y-auto` is a safety net
 for a shorter screen rather than something expected to engage in normal
 use.
+
+**Follow-up: the tablet-tile grid was squeezing into tall, narrow columns
+on a phone in portrait.** `DigitalCashRegisterPage.tsx`'s menu/credit
+`BigTile` grids forced `grid-cols-3`/`grid-cols-2` at every width — fine
+on the tablet this page is actually built for, but on a narrow phone
+screenshot it showed three squeezed, overly tall columns rather than
+readable rectangles. Side-by-side now only kicks in at `sm:` width
+(`sm:grid-cols-3`/`sm:grid-cols-2` + `sm:h-full`); below that the grid
+collapses to a single column and each `BigTile`'s `h-full` resolves
+against that column's own auto/content-based row height (CSS: a
+percentage height against an indefinite/auto-sized grid track computes as
+auto), so tiles stack vertically at a natural, compact height instead of
+stretching to a forced equal-thirds split.
+
+**`AdminKioskPage.tsx` and `KioskPage.tsx` (the entrance kiosk itself) got
+the same house-style pass as `DigitalCashRegisterPage.tsx`.** Both
+dropped their `.arena-card`/`bg-background-card`/`bg-background-dark`
+panel fills (product rows, variant pills, icon boxes, cart rows, the
+kiosk's delivery-choice tiles and result panels) for plain
+`border-border` elements on the true-black `bg-background-darkest`
+background, per the "MyAccountPage's look is the new default design
+language" note above — `KioskPage.tsx`'s own root background moved off
+`bg-background-dark` (one shade lighter than the house black) for exactly
+this reason. The success screen's e-mail `<input>` is the one deliberate
+exception, keeping `bg-background-dark` to match every other form
+field's background in this app. Pure visual changes; no screen/handler
+logic changed.
+
+Separately, `AdminKioskPage.tsx`'s add/edit form moved from a section
+sitting inline at the bottom of the page into a `Dialog` popup (opened by
+a new "Pridať produkt" button next to the kiosk-preview link, or by
+"Upraviť" on any row) — the old inline placement meant scrolling all the
+way down past a potentially long product list just to add or edit one,
+the same "off-screen inline form" problem `FreeIceSlotEditModal.tsx`'s
+own fix already describes for the sibling free-ice-slot page. Submit/
+Cancel close the dialog and reset the form exactly as before; nothing
+about validation or the underlying `createKioskProduct`/
+`updateKioskProduct` calls changed.
+
+### QR vstupenka na položku — no-account guest checkout from a printed QR code
+
+A club asked to be able to print a QR code for a specific kiosk item
+(e.g. "Verejné korčuľovanie") and stick it wherever that item is actually
+sold/relevant — a customer scans it with their own phone, picks a
+quantity, types an e-mail, pays by card, and gets their ticket's QR
+immediately on screen (plus by e-mail, for several tickets at once as a
+clear per-ticket list) — all without needing a loyalty account, finding
+the kiosk tablet, or browsing the rest of the catalog. A signed-in
+loyalty customer scanning the same code instead gets routed into the
+credit/points/card flow they already have on `/moj-ucet`.
+
+**Entry point: a per-product QR, not per-variant.** `AdminKioskPage.tsx`
+gained a small QR-code button on every product row (next to Upraviť/
+Zmazať) opening a popup with a QR for `${origin}/kiosk/polozka/<productId>`
+— `KioskItemBuyPage.tsx`, a brand-new **public, ordinary** page (normal
+header/back button, bilingual) landing straight on that one product's own
+variant + quantity picker, deliberately NOT the locked, chrome-less
+`/kiosk` tablet UI — the whole point is a customer scanning a poster from
+wherever they happen to be, not necessarily standing at the venue at all.
+
+**Two paths, decided purely by whether a loyalty `customer` happens to be
+signed in on that device (`useAuth()`) — never by looking anything up by
+e-mail.** A signed-in customer sees an extra highlighted link,
+"Prihlásený ako X — kúpiť z vernostného účtu", straight to
+`/moj-ucet?kupitProdukt=<productId>`; `MyAccountPage.tsx` reads that param
+once on mount, pre-fills quantity 1 on that product's first variant via
+the exact same `setQty`/`quantities` state its own "Kúpiť lístok" dialog
+already uses, and opens that dialog — reusing 100% of the already-built
+redemption/credit/card logic rather than re-implementing any of it on a
+second page. The plain guest checkout form stays visible underneath
+regardless of login state too (nothing forces a signed-in visitor down
+the member path if they'd rather just pay as a guest).
+
+**The guest path is genuinely account-free: no redemption, no points, no
+customer lookup by e-mail at all** (an earlier option — silently
+attaching points to an existing account found by typed e-mail — was
+explicitly rejected in favor of this simpler shape: an e-mail is only
+ever a delivery address here, never an identity check). `createGuestVoucherCheckoutSession`
+(`functions/src/loyalty.ts`) is the deliberately-unauthenticated sibling
+of `createVoucherCheckoutSession` — same `findKioskVariant`/Stripe-session
+shape, same `voucherOrders` handoff doc, but no `requireCustomerCaller`
+at all (same exposure profile `createKioskOrder`/`createKioskCheckoutSession`,
+lib/kiosk.ts, already accept for the anonymous kiosk-tablet flow), no
+redemption math (always full catalog price), and the order's `uid` is the
+fixed placeholder `'guest'` with the typed address stored directly as
+`guestEmail` (`VoucherOrder.guestEmail`) — there's no `customers/{uid}`
+doc to read one back from later. `fulfillVoucherOrder` needed **no
+changes at all** to also work for a guest order: it only ever reads a
+customer doc when `pointsRedeemed`/`loyaltyPointsEarned` apply, and a
+guest order never sets either, so `customers/guest` (which never exists)
+is simply never touched. `payments.ts`'s shared `voucherPurchase` webhook
+branch handles both paths identically; it only had to learn one thing —
+prefer `order.guestEmail` over a `customers/{uid}` read when deciding who
+to e-mail the PDF to (`emailVouchers`, unchanged otherwise).
+
+**Showing the ticket QR(s) on screen right after a card payment — a gap
+that also existed for the already-shipped signed-in card-payment
+flow.** Checking `MyAccountPage.tsx`'s existing card-pay return handling
+turned up that it never actually read the resulting vouchers back at
+all — just a plain "payment succeeded" acknowledgment relying entirely on
+the e-mail, since `voucherOrders` (the only doc the order's details live
+on) is deliberately `allow read, write: if false`. A guest buyer has no
+"Môj účet" to fall back on for that, so this needed solving for real:
+`CreditVoucher` gained an optional `voucherOrderId` field, stamped by
+`fulfillVoucherOrder` on every voucher it creates via the card path
+(credit-drawn vouchers don't need it — that path already returns its
+`voucherIds` synchronously to the caller, no polling required). Since
+`creditVouchers` is already fully publicly readable (the entrance scanner
+needs to look one up without the purchaser being signed in), the new
+`/kiosk/vstupenky/:orderId` result page (`KioskGuestTicketsPage.tsx`,
+what `createGuestVoucherCheckoutSession`'s Stripe session redirects back
+to) simply polls `fetchVouchersByOrderId` (`lib/loyalty.ts`, a plain
+`where('clubId','==',...).where('voucherOrderId','==',...)` query — two
+equality filters, no composite index needed, same precedent this codebase
+already established elsewhere) every 2.5s until it finds them — finding
+any means finding all, since a card purchase's vouchers are all created
+inside the one webhook transaction. Each is then shown as its own QR
+(`${origin}/kredit/vstupenka/:id/:token`, the exact same entrance-scan
+URL the emailed PDF's QR already encodes) in a scrollable on-screen list,
+plus a "Vytlačiť" button and a hidden print-only block (same pattern
+`KioskPage.tsx`'s own print receipt already uses, since the dark on-screen
+theme doesn't print well) — satisfying "zoznam, napr. PDF" for several
+tickets at once without inventing a client-side PDF library: the real
+PDF still only ever exists server-side, attached to the e-mail that
+always goes out in parallel. A poll that times out after 30s (Stripe
+webhooks are normally near-instant, but it's a real network hop outside
+this app's control) shows a calm "still processing, we'll e-mail it"
+message rather than an error — the purchase already succeeded on Stripe's
+side regardless.
+
+**Deliberately out of scope for this pass**: this "show tickets on
+screen after a card payment" mechanism was built for the new guest flow
+specifically — `MyAccountPage.tsx`'s own existing signed-in card-payment
+success screen was left exactly as it was (plain acknowledgement, e-mail
+only), to avoid touching an already-shipped, already-tested production
+path with no explicit request to change it; wiring the same
+`voucherOrderId`-polling view in there too would be a small, low-risk
+follow-up if ever asked for.
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 
 form patterns, email mechanism (provider/trigger/templates), Tailwind 

@@ -604,7 +604,33 @@
     "deactivate": "Deactivate {{name}}",
     "confirmDelete": "Delete item \"{{name}}\" from the kiosk?",
     "ticketTitle": "Kiosk ticket",
-    "notPaidNotice": "This order hasn't been paid for yet."
+    "notPaidNotice": "This order hasn't been paid for yet.",
+    "itemQrTitle": "QR code — {{name}}",
+    "itemQrHint": "Print it and place it next to this item. Scanning it opens straight into buying this exact ticket."
+  },
+  "kioskBuy": {
+    "notFoundTitle": "Item not found",
+    "notFoundNotice": "This ticket isn't available right now.",
+    "useAccount": "Signed in as {{name}}",
+    "useAccountCta": "Buy from loyalty account",
+    "selectVariant": "Select variant",
+    "quantity": "Quantity",
+    "emailLabel": "E-mail",
+    "emailHint": "We'll send your tickets with QR codes to this e-mail.",
+    "totalLabel": "Total",
+    "payButton": "Pay by card",
+    "redirecting": "Redirecting to payment...",
+    "payError": "Couldn't start the payment. Please try again.",
+    "cancelled": "Payment was cancelled.",
+    "paymentsDisabled": "Card payment isn't available right now."
+  },
+  "kioskTickets": {
+    "title": "Your tickets",
+    "waiting": "Confirming payment...",
+    "timedOut": "Payment is still being processed. We'll e-mail your tickets as soon as it's done.",
+    "emailedNote": "We've also sent these tickets to your e-mail.",
+    "ticketLabel": "Ticket {{index}}/{{total}}",
+    "printButton": "Print"
   },
   "trainerIceLog": {
     "title": "Trainer ice log",

@@ -244,6 +244,29 @@ export default function MyAccountPage() {
     setQuantities((prev) => ({ ...prev, [key]: Math.max(0, Math.min(20, qty)) }))
   }
 
+  // KioskItemBuyPage.tsx's "Prihlásený ako X — kúpiť z vernostného účtu"
+  // link (reached from a per-product QR code, see AdminKioskPage.tsx) —
+  // pre-fills the first variant of the referenced product with qty 1 and
+  // opens the same ticket dialog every other purchase here already uses,
+  // rather than duplicating its redemption/credit/card logic on a second
+  // page. A fresh fetch (not the `variants` effect above) since this only
+  // ever runs once, keyed off `club` alone.
+  useEffect(() => {
+    const productId = searchParams.get('kupitProdukt')
+    if (!productId || !club) return
+    fetchKioskProducts(club.id).then((products: (KioskProduct & { id: string })[]) => {
+      const product = products.find((p) => p.id === productId && p.active)
+      const firstVariant = product?.variants[0]
+      if (firstVariant) {
+        setQty(firstVariant.id, 1)
+        setTicketDialogOpen(true)
+      }
+      searchParams.delete('kupitProdukt')
+      setSearchParams(searchParams, { replace: true })
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [club])
+
   const selectedEntries = variants.filter((v) => (quantities[v.key] ?? 0) > 0)
   // Redemption (points) and card payment both only ever handle one
   // variant per call (see lib/loyalty.ts) — so they're only offered at

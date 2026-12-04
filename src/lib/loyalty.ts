@@ -1,4 +1,4 @@
-import { doc, serverTimestamp, updateDoc } from 'firebase/firestore'
+import { collection, doc, getDocs, query, serverTimestamp, updateDoc, where } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
 import { db, functions } from './firebase'
 
@@ -168,6 +168,60 @@ export async function drawCreditVoucherAsStaff(
 ): Promise<DrawCreditVoucherResult> {
   const result = await drawCreditVoucherAsStaffCallable({ clubId, customerNumber, kioskVariantId, quantity, appOrigin })
   return result.data
+}
+
+const createGuestVoucherCheckoutSessionCallable = httpsCallable<
+  { clubId: string; productId: string; kioskVariantId: string; quantity: number; email: string; appOrigin: string },
+  { url: string }
+>(functions, 'createGuestVoucherCheckoutSession')
+
+// The no-account sibling of payForVoucherByCard — "buy this exact item"
+// via a per-product QR printed on a poster (AdminKioskPage.tsx's QR
+// button, KioskItemBuyPage.tsx), scanned by someone with no loyalty
+// account at all. No redemption/points: always the full catalog price,
+// identified only by the typed e-mail.
+export async function payForVoucherAsGuest(
+  clubId: string,
+  productId: string,
+  kioskVariantId: string,
+  quantity: number,
+  email: string
+): Promise<void> {
+  const result = await createGuestVoucherCheckoutSessionCallable({
+    clubId,
+    productId,
+    kioskVariantId,
+    quantity,
+    email,
+    appOrigin: window.location.origin
+  })
+  window.location.href = result.data.url
+}
+
+export interface PurchasedVoucher {
+  id: string
+  token: string
+  productName: string
+  variantName: string
+  amount: number
+}
+
+// KioskGuestTicketsPage.tsx polls this after a guest returns from Stripe —
+// creditVouchers is fully publicly readable (firestore.rules) specifically
+// so a scan-to-check-in flow never needs the purchaser signed in; this
+// reuses that same openness to let the purchaser's own browser find the
+// tickets a single Stripe payment produced, via the voucherOrderId
+// fulfillVoucherOrder stamps on each one (see CreditVoucher's own doc
+// comment in src/types/index.ts) — no read of the Admin-SDK-only
+// voucherOrders doc itself is ever needed.
+export async function fetchVouchersByOrderId(clubId: string, orderId: string): Promise<PurchasedVoucher[]> {
+  const snap = await getDocs(
+    query(collection(db, 'creditVouchers'), where('clubId', '==', clubId), where('voucherOrderId', '==', orderId))
+  )
+  return snap.docs.map((d) => {
+    const data = d.data() as { token: string; productName: string; variantName: string; amount: number }
+    return { id: d.id, token: data.token, productName: data.productName, variantName: data.variantName, amount: data.amount }
+  })
 }
 
 // The entrance scanner's (QrScanPage.tsx) manual staff fallback — a plain

@@ -45,6 +45,8 @@ const AdminKioskPage = lazy(() => import('./pages/admin/AdminKioskPage'))
 const KioskPage = lazy(() => import('./pages/KioskPage'))
 const KioskTicketPage = lazy(() => import('./pages/KioskTicketPage'))
 const KioskPayRedirectPage = lazy(() => import('./pages/KioskPayRedirectPage'))
+const KioskItemBuyPage = lazy(() => import('./pages/KioskItemBuyPage'))
+const KioskGuestTicketsPage = lazy(() => import('./pages/KioskGuestTicketsPage'))
 const QrScanPage = lazy(() => import('./pages/admin/QrScanPage'))
 const RinkSchedulePage = lazy(() => import('./pages/admin/RinkSchedulePage'))
 const FreeIceSlotsPage = lazy(() => import('./pages/admin/FreeIceSlotsPage'))
@@ -167,6 +169,8 @@ export default function App() {
           <Route path="/kiosk" element={<KioskPage />} />
           <Route path="/kiosk/pay/:orderId" element={<KioskPayRedirectPage />} />
           <Route path="/kiosk/vstup/:orderId/:token" element={<KioskTicketPage />} />
+          <Route path="/kiosk/polozka/:productId" element={<KioskItemBuyPage />} />
+          <Route path="/kiosk/vstupenky/:orderId" element={<KioskGuestTicketsPage />} />
           <Route path="/treningy/kognitivny-tv" element={<CognitiveTvPage />} />
           <Route path="/treningy/kognitivny-tv/:code" element={<CognitiveTvPage />} />
           <Route path="/admin/login" element={<AdminLoginPage />} />

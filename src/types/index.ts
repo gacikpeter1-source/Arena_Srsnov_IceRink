@@ -705,6 +705,13 @@ export interface LoyaltyTransaction {
 export interface CreditVoucher {
   id: string
   clubId: string
+  // 'guest' for a ticket bought with no loyalty account at all (see
+  // VoucherOrder.guestEmail and createGuestVoucherCheckoutSession,
+  // functions/src/loyalty.ts) — a plain placeholder, never a real
+  // `customers/{uid}` doc, since there's no account to point at. Every
+  // place that derefs `uid` into a customer lookup (expireCreditVouchers'
+  // refund, point-earning) already tolerates a missing doc gracefully, so
+  // this needed no changes there.
   uid: string
   // The ticket's real catalog price, always — even one made free via
   // `paidWithPoints` still records what it was actually worth, same
@@ -736,6 +743,17 @@ export interface CreditVoucher {
   checkedInBy?: string
   expiresAt: Date
   createdAt: Date
+  // Set only for a card-paid voucher (fulfillVoucherOrder, functions/src/
+  // loyalty.ts) — points back at the VoucherOrder that produced it, so
+  // KioskGuestTicketsPage.tsx (and, for a signed-in purchase, any future
+  // "show my tickets right after paying" screen) can find every voucher a
+  // single Stripe purchase produced via a plain public query
+  // (creditVouchers is already fully publicly readable — see
+  // firestore.rules), without needing to read the Admin-SDK-only
+  // VoucherOrder doc itself. Unset for a credit-drawn voucher, which
+  // already returns its own voucherIds synchronously to the caller with
+  // no polling needed.
+  voucherOrderId?: string
 }
 
 // A pending/paid card purchase of entrance vouchers — createVoucherCheckoutSession's
@@ -751,7 +769,11 @@ export interface CreditVoucher {
 export interface VoucherOrder {
   id: string
   clubId: string
+  // 'guest' for a no-account purchase (createGuestVoucherCheckoutSession)
+  // — `guestEmail` below is the real delivery address in that case, since
+  // there's no `customers/{uid}` doc to read one back from.
   uid: string
+  guestEmail?: string
   kioskVariantId: string
   productName: string
   variantName: string

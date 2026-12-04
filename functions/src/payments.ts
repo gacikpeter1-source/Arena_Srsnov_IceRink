@@ -867,6 +867,11 @@ export const stripeWebhook = onRequest({ secrets: [stripeSecretKey, stripeWebhoo
       status?: string;
       clubId: string;
       uid: string;
+      // Set only for a guest order (createGuestVoucherCheckoutSession,
+      // functions/src/loyalty.ts, uid: 'guest') — the real delivery
+      // address, since there's no customers/{uid} doc to read one back
+      // from below.
+      guestEmail?: string;
       kioskVariantId: string;
       productName: string;
       variantName: string;
@@ -905,7 +910,12 @@ export const stripeWebhook = onRequest({ secrets: [stripeSecretKey, stripeWebhoo
         ]);
         const customer = customerSnap.data() as { email?: string; name?: string } | undefined;
         const clubName = (clubNameSnap.data() as { name?: string } | undefined)?.name ?? "";
-        if (customer?.email) {
+        // A guest order (uid: 'guest') has no real customer doc to read an
+        // email/name from — finishedOrder.guestEmail IS the delivery
+        // address in that case, with no name on file at all.
+        const emailTarget = finishedOrder.guestEmail || customer?.email;
+        const nameTarget = finishedOrder.guestEmail ? "" : (customer?.name ?? "");
+        if (emailTarget) {
           const appOrigin = session.success_url ? new URL(session.success_url).origin : "";
           const quantityWord = finishedOrder.quantity === 1 ? "vstupenku" : finishedOrder.quantity < 5 ? "vstupenky" : "vstupeniek";
           const redemptionLine = finishedOrder.pointsRedeemed
@@ -920,8 +930,8 @@ export const stripeWebhook = onRequest({ secrets: [stripeSecretKey, stripeWebhoo
           await emailVouchers(db, {
             appOrigin,
             clubName,
-            customerEmail: customer.email,
-            customerName: customer.name ?? "",
+            customerEmail: emailTarget,
+            customerName: nameTarget,
             expiresAt: finishedFulfillment.expiresAt,
             productName: finishedOrder.productName,
             variantName: finishedOrder.variantName,

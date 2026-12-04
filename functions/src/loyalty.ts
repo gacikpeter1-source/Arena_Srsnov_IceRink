@@ -164,6 +164,9 @@ export function createVoucherDocsInTx(
     freeTicketCount: number;
     paymentMethod: "credit" | "card";
     expiresAt: FirebaseFirestore.Timestamp;
+    // Only ever set for the card path (fulfillVoucherOrder, below) — see
+    // CreditVoucher.voucherOrderId's own doc comment for why.
+    voucherOrderId?: string;
   }
 ): void {
   refs.forEach((ref, i) => {
@@ -179,7 +182,8 @@ export function createVoucherDocsInTx(
       paymentMethod: params.paymentMethod,
       paidWithPoints: i < params.freeTicketCount,
       expiresAt: params.expiresAt,
-      createdAt: Timestamp.now()
+      createdAt: Timestamp.now(),
+      ...(params.voucherOrderId ? { voucherOrderId: params.voucherOrderId } : {})
     });
   });
 }
@@ -1026,6 +1030,123 @@ export const createVoucherCheckoutSession = onCall({ secrets: [stripeSecretKey] 
   return { url: session.url };
 });
 
+interface CreateGuestVoucherCheckoutSessionInput {
+  clubId: string;
+  // Only used to build the cancel URL (back to the right product's own
+  // buy page) — the catalog lookup itself is entirely by kioskVariantId,
+  // same as every other voucher path.
+  productId: string;
+  kioskVariantId: string;
+  quantity: number;
+  email: string;
+  appOrigin: string;
+}
+
+// A very permissive check — this only ever gates what gets typed into a
+// Stripe receipt and an email `to` field (Stripe itself re-validates
+// before sending anything), not a security boundary.
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * The genuinely-no-account sibling of createVoucherCheckoutSession — "QR
+ * on a printed poster next to the item" (see AdminKioskPage.tsx's
+ * per-product QR, KioskItemBuyPage.tsx) lets someone with no loyalty
+ * account at all buy entrance tickets by card, straight to Stripe,
+ * identified only by the e-mail they type at checkout. No `requireCustomerCaller`
+ * — deliberately public/unauthenticated, same exposure profile
+ * createKioskOrder/createKioskCheckoutSession (lib/kiosk.ts) already
+ * accept for the anonymous kiosk-tablet flow.
+ *
+ * No redemption/points here at all — there's no account to hold or spend
+ * them, so this always charges the full catalog price. The resulting
+ * `voucherOrders` doc uses the fixed placeholder `uid: 'guest'` (never a
+ * real `customers/{uid}`) and carries `guestEmail` instead, which both
+ * `fulfillVoucherOrder`'s own no-op point-read guard and the webhook's
+ * e-mail step (functions/src/payments.ts) already know to fall back to —
+ * see their own doc comments.
+ */
+export const createGuestVoucherCheckoutSession = onCall({ secrets: [stripeSecretKey] }, async (request) => {
+  const db = getFirestore();
+
+  const { clubId, productId, kioskVariantId, quantity, email, appOrigin } = (request.data ?? {}) as Partial<CreateGuestVoucherCheckoutSessionInput>;
+  const trimmedEmail = email?.trim();
+  if (
+    !clubId ||
+    !productId ||
+    !kioskVariantId ||
+    !appOrigin ||
+    !trimmedEmail ||
+    !EMAIL_PATTERN.test(trimmedEmail) ||
+    typeof quantity !== "number" ||
+    !Number.isInteger(quantity) ||
+    quantity < 1 ||
+    quantity > MAX_VOUCHER_DRAW_QUANTITY
+  ) {
+    throw new HttpsError("invalid-argument", "Missing or invalid clubId/productId/kioskVariantId/quantity/email/appOrigin.");
+  }
+
+  const clubSnap = await db.doc(`clubs/${clubId}`).get();
+  const club = clubSnap.data() as { stripeAccountId?: string; paymentsEnabled?: boolean } | undefined;
+  if (!club?.stripeAccountId) {
+    throw new HttpsError("failed-precondition", "This club has no connected Stripe account.");
+  }
+  if (!club.paymentsEnabled) {
+    throw new HttpsError("failed-precondition", "Payments are not enabled for this club.");
+  }
+
+  const { productName, variantName, price } = await findKioskVariant(db, clubId, kioskVariantId);
+  const totalAmount = Math.round(price * quantity * 100) / 100;
+
+  const orderRef = db.collection("voucherOrders").doc();
+  await orderRef.create({
+    clubId,
+    uid: "guest",
+    guestEmail: trimmedEmail,
+    kioskVariantId,
+    productName,
+    variantName,
+    quantity,
+    unitPrice: price,
+    totalAmount,
+    status: "pending",
+    createdAt: Timestamp.now()
+  });
+
+  const stripe = new Stripe(stripeSecretKey.value());
+  const session = await stripe.checkout.sessions.create(
+    {
+      mode: "payment",
+      customer_email: trimmedEmail,
+      line_items: [
+        {
+          price_data: {
+            currency: "eur",
+            product_data: { name: `${productName} — ${variantName} ×${quantity}` },
+            unit_amount: Math.round(totalAmount * 100)
+          },
+          quantity: 1
+        }
+      ],
+      // Same webhook branch as the signed-in path (metadata.kind ===
+      // "voucherPurchase") handles this too — fulfillVoucherOrder works
+      // identically regardless of who the order's for, see this
+      // function's own doc comment.
+      success_url: `${appOrigin}/kiosk/vstupenky/${orderRef.id}`,
+      cancel_url: `${appOrigin}/kiosk/polozka/${productId}?guestOrder=cancelled`,
+      metadata: { clubId, kind: "voucherPurchase", orderId: orderRef.id },
+      payment_intent_data: { metadata: { clubId, kind: "voucherPurchase", orderId: orderRef.id } }
+    },
+    { stripeAccount: club.stripeAccountId }
+  );
+
+  if (!session.url) {
+    throw new HttpsError("internal", "Stripe did not return a Checkout Session URL.");
+  }
+
+  await orderRef.update({ checkoutSessionId: session.id });
+  return { url: session.url };
+});
+
 /**
  * Finishes a `voucherOrders` purchase once the Stripe webhook
  * (functions/src/payments.ts) confirms payment — creates the vouchers,
@@ -1057,6 +1178,11 @@ export async function fulfillVoucherOrder(
   },
   paymentIntentId: string | null
 ): Promise<{ vouchers: { id: string; token: string }[]; expiresAt: Date; pointsEarned: number }> {
+  // A guest order (createGuestVoucherCheckoutSession, uid: 'guest') never
+  // sets pointsRedeemed/loyaltyPointsEarned — there's no account to credit
+  // or deduct — so needsPointsRead below is always false for one and the
+  // customers/guest lookup this function would otherwise build is simply
+  // never read. Nothing here needs its own guest branch.
   const orderRef = db.doc(`voucherOrders/${order.id}`);
 
   // Per-ticket flat rate snapshotted on the order at checkout time (see
@@ -1127,7 +1253,8 @@ export async function fulfillVoucherOrder(
     unitPrice: order.unitPrice,
     freeTicketCount: order.freeTicketCount ?? 0,
     paymentMethod: "card",
-    expiresAt
+    expiresAt,
+    voucherOrderId: order.id
   });
 
   return { vouchers: voucherRefs.map((ref, i) => ({ id: ref.id, token: tokens[i] })), expiresAt: expiresAt.toDate(), pointsEarned };
