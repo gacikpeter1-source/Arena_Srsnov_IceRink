@@ -5627,6 +5627,17 @@ individual link already behaved), and a signed-in assistant still sees
 exactly the same subset of items they always could, just now grouped
 under one collapsible header instead of interleaved into the flat list.
 
+**Follow-up: "Skenovať QR" moved from "Správa Areny" into "Digitálne
+služby".** Per explicit club request, no other change — the link keeps
+its original `canManageTrainings` gate untouched (training-registration
+check-in is still what it's for). Since that gate also admits a plain
+`isTrainer` account with no ice-rink staff role — broader than
+`canSeeDigitalSection`'s previous `assistant`/`owner`/`superadmin` check
+— `canSeeDigitalSection` itself became `canManageTrainings` too (now the
+broadest of this section's four items' checks), so a pure trainer with
+no staff role still sees the section header render for this one link,
+same "header only renders when non-empty" principle as before.
+
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 
 form patterns, email mechanism (provider/trigger/templates), Tailwind 

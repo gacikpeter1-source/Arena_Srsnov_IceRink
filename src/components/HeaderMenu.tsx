@@ -89,10 +89,13 @@ export default function HeaderMenu({ club }: HeaderMenuProps) {
   // itself needs no broader check.
   const canSeeArenaSection = canManageTrainings
 
-  // "Digitálne služby" section header: the broadest of its three items'
-  // own gates (DigitalCashRegisterPage.tsx's assistant/owner/superadmin
-  // check) — manageKiosk/manageLoyalty's owner/superadmin are subsets.
-  const canSeeDigitalSection = staff?.role === 'assistant' || staff?.role === 'owner' || staff?.role === 'superadmin'
+  // "Digitálne služby" section header: Skenovať QR (moved in from "Správa
+  // Areny" per club follow-up) keeps its original canManageTrainings gate
+  // — the broadest of this section's four items' checks, since it alone
+  // also admits a plain isTrainer account with no ice-rink staff role.
+  // DigitalCashRegisterPage.tsx's own assistant/owner/superadmin check and
+  // manageKiosk/manageLoyalty's owner/superadmin are both subsets of it.
+  const canSeeDigitalSection = canManageTrainings
 
   return (
     <div className="relative" ref={ref}>
@@ -169,15 +172,6 @@ export default function HeaderMenu({ club }: HeaderMenuProps) {
                       className="block px-4 py-2 text-sm text-primary hover:text-primary-gold hover:bg-background-dark"
                     >
                       {t('nav.manageTrainings')}
-                    </Link>
-                  )}
-                  {canManageTrainings && (
-                    <Link
-                      to="/admin/treningy/scan-qr"
-                      onClick={() => setOpen(false)}
-                      className="block px-4 py-2 text-sm text-primary hover:text-primary-gold hover:bg-background-dark"
-                    >
-                      {t('nav.scanQr')}
                     </Link>
                   )}
                   {canManageTrainings && (
@@ -260,6 +254,15 @@ export default function HeaderMenu({ club }: HeaderMenuProps) {
               </button>
               {digitalOpen && (
                 <>
+                  {canManageTrainings && (
+                    <Link
+                      to="/admin/treningy/scan-qr"
+                      onClick={() => setOpen(false)}
+                      className="block px-4 py-2 text-sm text-primary hover:text-primary-gold hover:bg-background-dark"
+                    >
+                      {t('nav.scanQr')}
+                    </Link>
+                  )}
                   {/* Owner/superadmin only — pricing for the entrance
                       kiosk is an owner-level decision, see
                       AdminKioskPage.tsx's own doc comment. */}
