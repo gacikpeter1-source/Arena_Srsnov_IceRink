@@ -41,7 +41,10 @@
     "customerLogin": "Prihlásiť sa / Registrácia",
     "logout": "Odhlásiť sa",
     "manageLoyalty": "Odmeňovací systém",
-    "cashRegister": "Digitálna pokladňa"
+    "cashRegister": "Digitálna pokladňa",
+    "sectionManageArena": "Správa Areny",
+    "sectionDigitalServices": "Digitálne služby",
+    "sectionPublic": "Pre verejnosť"
   },
   "hub": {
     "tagline": "Rezervujte si ľad, prihláste sa na tréning alebo verejné korčuľovanie a ďalšie služby — všetko na jednom mieste.",

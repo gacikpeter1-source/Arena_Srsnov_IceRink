@@ -5569,6 +5569,64 @@ heading, for both of this page's two config sections ("Získavanie bodov"/
 unchanged — this is a pure markup swap, same as the three prior passes.
 Visual-only, so it needs only a frontend rebuild/redeploy — no Cloud
 Functions redeploy, no `firestore.rules`/`firestore.indexes.json` change.
+
+## Header dropdown reorganized into 3 collapsible sections
+
+`HeaderMenu.tsx`'s dropdown had grown into one long flat list of 15+ nav
+links as more domains (tréningy, turnaje, rozvrh, voľné ľady, kiosk,
+pokladňa, odmeňovanie, predplatné, ...) each added their own entry over
+time — hard to scan even for a superadmin who sees every link, and most
+of it is dead weight for a plain public visitor who only ever sees a
+handful of those items anyway. Grouped into three collapsible sections,
+matching an explicit club request, in this fixed order:
+
+- **"Správa Areny"** (`nav.sectionManageArena`) — Spravovať tréningy,
+  Skenovať QR, Spravovať rozvrh, Spravovať voľné ľady, Kognitívny
+  tréning, Spravovať turnaje, Cenník / Môj plán.
+- **"Digitálne služby"** (`nav.sectionDigitalServices`) — Kiosk —
+  položky a ceny, Digitálna pokladňa, Odmeňovací systém.
+- **"Pre verejnosť"** (`nav.sectionPublic`) — Tréningy, Turnaje, Rozvrh
+  ihriska, Moja rezervácia.
+
+`Môj účet`/`Prihlásenie`, the install-app prompt, `ContactUsButton`, and
+`Odhlásiť sa` stay outside all three sections, unchanged in both
+position and behavior — personal/utility items, not club tools, same
+distinction a design mockup walked through with the club before this
+landed.
+
+**Each section is its own independent toggle, not an accordion.** Three
+separate `useState` booleans (`areaOpen`/`digitalOpen`/`publicOpen`) —
+more than one section can be open at once, since there was no request to
+make them mutually exclusive. State lives in `HeaderMenu` itself (not
+`localStorage`), so it naturally survives closing and reopening the
+dropdown within the same page visit (the component stays mounted in the
+header) but resets to its defaults on a fresh page load. "Pre verejnosť"
+defaults **open** (short, and the one section every visitor — logged in
+or not — actually sees); the two staff-only sections default **closed**,
+since the overwhelming majority of visitors (anyone without an ice-rink
+staff role) never see them rendered at all.
+
+**A section header renders only when it isn't empty**, not per-visitor
+role — `canSeeArenaSection`/`canSeeDigitalSection` are the broadest of
+each section's own items' existing checks (`canManageTrainings` for
+Areny; `assistant`/`owner`/`superadmin` — `DigitalCashRegisterPage.tsx`'s
+own gate — for Digitálne služby), so a header never shows with zero items
+underneath it. Every individual item kept its own original, more
+specific check completely unchanged (e.g. `canViewSubscription`'s
+owner/superadmin-only gate on Cenník/Kiosk/Odmeňovanie, the narrower
+isTrainer-or-owner-or-superadmin gate on Kognitívny tréning) — only the
+section *header's* visibility was coarsened to "is there anything in
+here for this account," never any one link's own access boundary. "Pre
+verejnosť" has no header-level gate at all, since none of its four links
+ever had one.
+
+Net access is therefore identical to before this change for every role —
+a plain public visitor still never sees "Správa Areny"/"Digitálne
+služby" rendered at all (not greyed out, simply absent, same as every
+individual link already behaved), and a signed-in assistant still sees
+exactly the same subset of items they always could, just now grouped
+under one collapsible header instead of interleaved into the flat list.
+
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 
 form patterns, email mechanism (provider/trigger/templates), Tailwind 

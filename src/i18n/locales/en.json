@@ -41,7 +41,10 @@
     "customerLogin": "Sign in / Sign up",
     "logout": "Sign out",
     "manageLoyalty": "Loyalty program",
-    "cashRegister": "Digital Cash Register"
+    "cashRegister": "Digital Cash Register",
+    "sectionManageArena": "Manage Arena",
+    "sectionDigitalServices": "Digital Services",
+    "sectionPublic": "Public"
   },
   "hub": {
     "tagline": "Book your ice time, book training or ice skating session and more — all in one place.",
