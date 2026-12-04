@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/contexts/AuthContext'
 import { useClubData } from '@/hooks/useClubData'
 import { updateArenaEarnConfig, updateArenaRedemptionConfig } from '@/lib/club'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -22,6 +21,11 @@ import BackButton from '@/components/BackButton'
  *
  * Scoped to the `arena` domain only for this pass (the café's own version
  * waits on its MK-soft integration, see CLAUDE.md).
+ *
+ * Visual design follows the house style established on MyAccountPage.tsx
+ * (see CLAUDE.md's "MyAccountPage's look is the new default design
+ * language" section) — no grey panels, just a plain border that lights up
+ * on hover/focus; sections sit directly on the app's black background.
  */
 export default function AdminLoyaltyPage() {
   const { t } = useTranslation()
@@ -112,107 +116,99 @@ export default function AdminLoyaltyPage() {
         {t('loyalty.openCashRegister')}
       </a>
 
-      <Card className="arena-card">
-        <CardHeader>
-          <CardTitle className="text-white">{t('loyalty.earnConfigTitle')}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <p className="text-text-secondary text-sm">{t('loyalty.earnConfigHint')}</p>
-          {earnConfigSaved && <p className="text-status-success text-sm">{t('loyalty.earnConfigSaved')}</p>}
+      <div className="rounded-xl border border-border px-4 py-4 space-y-4 hover:border-primary transition-colors">
+        <h2 className="text-white font-semibold text-base">{t('loyalty.earnConfigTitle')}</h2>
+        <p className="text-text-secondary text-sm">{t('loyalty.earnConfigHint')}</p>
+        {earnConfigSaved && <p className="text-status-success text-sm">{t('loyalty.earnConfigSaved')}</p>}
+        <div>
+          <Label htmlFor="earnPointsPerTicket" className="text-white">{t('loyalty.earnPointsPerTicket')}</Label>
+          <Input
+            id="earnPointsPerTicket"
+            type="number"
+            min="1"
+            value={earnPointsPerTicket}
+            onChange={(e) => setEarnPointsPerTicket(e.target.value)}
+            className="bg-background-dark border-border text-white"
+            placeholder={t('loyalty.notConfigured')}
+          />
+        </div>
+        <Button
+          type="button"
+          disabled={savingEarnConfig}
+          onClick={handleSaveEarnConfig}
+          className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
+        >
+          {savingEarnConfig ? t('common.saving') : t('common.save')}
+        </Button>
+      </div>
+
+      <div className="rounded-xl border border-border px-4 py-4 space-y-4 hover:border-primary transition-colors">
+        <h2 className="text-white font-semibold text-base">{t('loyalty.redemptionConfigTitle')}</h2>
+        <p className="text-text-secondary text-sm">{t('loyalty.redemptionConfigHint')}</p>
+        {configSaved && <p className="text-status-success text-sm">{t('loyalty.redemptionConfigSaved')}</p>}
+        <div className="space-y-2 border-t border-border pt-3">
+          <p className="text-white text-sm font-medium">{t('loyalty.redemptionFixedTitle')}</p>
           <div>
-            <Label htmlFor="earnPointsPerTicket" className="text-white">{t('loyalty.earnPointsPerTicket')}</Label>
+            <Label htmlFor="pointsPerTicket" className="text-white">{t('loyalty.pointsPerTicket')}</Label>
             <Input
-              id="earnPointsPerTicket"
+              id="pointsPerTicket"
               type="number"
               min="1"
-              value={earnPointsPerTicket}
-              onChange={(e) => setEarnPointsPerTicket(e.target.value)}
+              value={pointsPerTicket}
+              onChange={(e) => setPointsPerTicket(e.target.value)}
               className="bg-background-dark border-border text-white"
               placeholder={t('loyalty.notConfigured')}
             />
           </div>
-          <Button
-            type="button"
-            disabled={savingEarnConfig}
-            onClick={handleSaveEarnConfig}
-            className="w-full bg-primary hover:bg-primary-gold text-primary-foreground"
-          >
-            {savingEarnConfig ? t('common.saving') : t('common.save')}
-          </Button>
-        </CardContent>
-      </Card>
-
-      <Card className="arena-card">
-        <CardHeader>
-          <CardTitle className="text-white">{t('loyalty.redemptionConfigTitle')}</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <p className="text-text-secondary text-sm">{t('loyalty.redemptionConfigHint')}</p>
-          {configSaved && <p className="text-status-success text-sm">{t('loyalty.redemptionConfigSaved')}</p>}
-          <div className="space-y-2 border-t border-border pt-3">
-            <p className="text-white text-sm font-medium">{t('loyalty.redemptionFixedTitle')}</p>
-            <div>
-              <Label htmlFor="pointsPerTicket" className="text-white">{t('loyalty.pointsPerTicket')}</Label>
-              <Input
-                id="pointsPerTicket"
-                type="number"
-                min="1"
-                value={pointsPerTicket}
-                onChange={(e) => setPointsPerTicket(e.target.value)}
-                className="bg-background-dark border-border text-white"
-                placeholder={t('loyalty.notConfigured')}
-              />
-            </div>
-          </div>
-          <div className="space-y-2 border-t border-border pt-3">
-            <p className="text-white text-sm font-medium">{t('loyalty.redemptionPercentTitle')}</p>
-            {tierRows.map((row, i) => (
-              <div key={i} className="flex items-end gap-2">
-                <div className="flex-1">
-                  <Label htmlFor={`tierPercent-${i}`} className="text-white text-xs">{t('loyalty.tierPercent')}</Label>
-                  <Input
-                    id={`tierPercent-${i}`}
-                    type="number"
-                    min="1"
-                    max="100"
-                    value={row.percent}
-                    onChange={(e) => updateTierRow(i, 'percent', e.target.value)}
-                    className="bg-background-dark border-border text-white"
-                    placeholder="10"
-                  />
-                </div>
-                <div className="flex-1">
-                  <Label htmlFor={`tierPoints-${i}`} className="text-white text-xs">{t('loyalty.tierPoints')}</Label>
-                  <Input
-                    id={`tierPoints-${i}`}
-                    type="number"
-                    min="1"
-                    value={row.points}
-                    onChange={(e) => updateTierRow(i, 'points', e.target.value)}
-                    className="bg-background-dark border-border text-white"
-                    placeholder="10"
-                  />
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => removeTierRow(i)}
-                  disabled={tierRows.length === 1}
-                  className="shrink-0"
-                >
-                  {t('common.delete')}
-                </Button>
+        </div>
+        <div className="space-y-2 border-t border-border pt-3">
+          <p className="text-white text-sm font-medium">{t('loyalty.redemptionPercentTitle')}</p>
+          {tierRows.map((row, i) => (
+            <div key={i} className="flex items-end gap-2">
+              <div className="flex-1">
+                <Label htmlFor={`tierPercent-${i}`} className="text-white text-xs">{t('loyalty.tierPercent')}</Label>
+                <Input
+                  id={`tierPercent-${i}`}
+                  type="number"
+                  min="1"
+                  max="100"
+                  value={row.percent}
+                  onChange={(e) => updateTierRow(i, 'percent', e.target.value)}
+                  className="bg-background-dark border-border text-white"
+                  placeholder="10"
+                />
               </div>
-            ))}
-            <Button type="button" variant="outline" onClick={addTierRow} className="w-full">
-              {t('loyalty.addTierRow')}
-            </Button>
-          </div>
-          <Button type="button" disabled={savingConfig} onClick={handleSaveConfig} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground">
-            {savingConfig ? t('common.saving') : t('common.save')}
+              <div className="flex-1">
+                <Label htmlFor={`tierPoints-${i}`} className="text-white text-xs">{t('loyalty.tierPoints')}</Label>
+                <Input
+                  id={`tierPoints-${i}`}
+                  type="number"
+                  min="1"
+                  value={row.points}
+                  onChange={(e) => updateTierRow(i, 'points', e.target.value)}
+                  className="bg-background-dark border-border text-white"
+                  placeholder="10"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => removeTierRow(i)}
+                disabled={tierRows.length === 1}
+                className="shrink-0"
+              >
+                {t('common.delete')}
+              </Button>
+            </div>
+          ))}
+          <Button type="button" variant="outline" onClick={addTierRow} className="w-full">
+            {t('loyalty.addTierRow')}
           </Button>
-        </CardContent>
-      </Card>
+        </div>
+        <Button type="button" disabled={savingConfig} onClick={handleSaveConfig} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground">
+          {savingConfig ? t('common.saving') : t('common.save')}
+        </Button>
+      </div>
     </div>
   )
 }

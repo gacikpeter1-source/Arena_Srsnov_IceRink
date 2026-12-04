@@ -5555,6 +5555,20 @@ only), to avoid touching an already-shipped, already-tested production
 path with no explicit request to change it; wiring the same
 `voucherOrderId`-polling view in there too would be a small, low-risk
 follow-up if ever asked for.
+
+**House-style pass: `AdminLoyaltyPage.tsx` ("Odmeňovací systém").** The
+fourth page converted to the `MyAccountPage.tsx` house style, after
+`DigitalCashRegisterPage.tsx`/`AdminKioskPage.tsx`/`KioskPage.tsx` — same
+mechanical change as those three, nothing else: `Card`/`CardHeader`/
+`CardTitle`/`CardContent` (and the `.arena-card` grey fill) replaced by a
+plain `rounded-xl border border-border` div with a `hover:border-primary`
+transition and a bare `<h2 className="text-white font-semibold text-base">`
+heading, for both of this page's two config sections ("Získavanie bodov"/
+`earnConfigTitle` and "Uplatnenie bodov"/`redemptionConfigTitle`). Every
+`Input`/`Label`/`Button` and all state/handlers/validation are completely
+unchanged — this is a pure markup swap, same as the three prior passes.
+Visual-only, so it needs only a frontend rebuild/redeploy — no Cloud
+Functions redeploy, no `firestore.rules`/`firestore.indexes.json` change.
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 
 form patterns, email mechanism (provider/trigger/templates), Tailwind 
