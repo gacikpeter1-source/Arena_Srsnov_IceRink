@@ -5581,12 +5581,12 @@ handful of those items anyway. Grouped into three collapsible sections,
 matching an explicit club request, in this fixed order:
 
 - **"Správa Areny"** (`nav.sectionManageArena`) — Spravovať tréningy,
-  Skenovať QR, Spravovať rozvrh, Spravovať voľné ľady, Kognitívny
-  tréning, Spravovať turnaje, Cenník / Môj plán.
+  Skenovať QR, Spravovať rozvrh, Rozvrh ihriska, Spravovať voľné ľady,
+  Kognitívny tréning, Spravovať turnaje, Cenník / Môj plán.
 - **"Digitálne služby"** (`nav.sectionDigitalServices`) — Kiosk —
   položky a ceny, Digitálna pokladňa, Odmeňovací systém.
-- **"Pre verejnosť"** (`nav.sectionPublic`) — Tréningy, Turnaje, Rozvrh
-  ihriska, Moja rezervácia.
+- **"Pre verejnosť"** (`nav.sectionPublic`) — Tréningy, Turnaje,
+  Moja rezervácia.
 
 `Môj účet`/`Prihlásenie`, the install-app prompt, `ContactUsButton`, and
 `Odhlásiť sa` stay outside all three sections, unchanged in both
@@ -5637,6 +5637,20 @@ check-in is still what it's for). Since that gate also admits a plain
 broadest of this section's four items' checks), so a pure trainer with
 no staff role still sees the section header render for this one link,
 same "header only renders when non-empty" principle as before.
+
+**Follow-up: "Rozvrh ihriska" (the public `/rozvrh` link, previously in
+"Pre verejnosť") moved into "Správa Areny", gated behind
+`canManageTrainings`.** Per explicit club request — the owner doesn't
+want this board discoverable to the general public from the header,
+only to staff/trainers who actually use it for planning. This is purely
+a navigation-visibility change: `/rozvrh` itself is completely
+unchanged — still a public, no-login route, since the TV kiosk displays
+and every QR code pointing at it (the admin QR panel's own link,
+`RinkScheduleBoardPage.tsx`'s "View as screen" link, etc.) still need to
+reach it with no session at all. A signed-out visitor or a customer
+account with no ice-rink role simply no longer sees a link to it
+anywhere in the header; "Pre verejnosť" now lists three items instead of
+four.
 
 ## Registration consent notice + self-service account deletion
 

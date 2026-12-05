@@ -183,6 +183,20 @@ export default function HeaderMenu({ club }: HeaderMenuProps) {
                       {t('nav.manageRinkSchedule')}
                     </Link>
                   )}
+                  {/* Moved here from "Pre verejnosť" per explicit club
+                      request — the public board itself (/rozvrh) is
+                      unchanged and still needs no login (TV kiosks, QR
+                      codes), this only removes it from the nav a
+                      signed-out visitor sees. */}
+                  {canManageTrainings && (
+                    <Link
+                      to="/rozvrh"
+                      onClick={() => setOpen(false)}
+                      className="block px-4 py-2 text-sm text-primary hover:text-primary-gold hover:bg-background-dark"
+                    >
+                      {t('nav.rinkSchedule')}
+                    </Link>
+                  )}
                   {canManageTrainings && (
                     <Link
                       to="/admin/volne-lady"
@@ -328,13 +342,6 @@ export default function HeaderMenu({ club }: HeaderMenuProps) {
                 className="block px-4 py-2 text-sm text-text-secondary hover:text-primary hover:bg-background-dark"
               >
                 {t('nav.tournaments')}
-              </Link>
-              <Link
-                to="/rozvrh"
-                onClick={() => setOpen(false)}
-                className="block px-4 py-2 text-sm text-text-secondary hover:text-primary hover:bg-background-dark"
-              >
-                {t('nav.rinkSchedule')}
               </Link>
               <Link
                 to="/my-booking"
