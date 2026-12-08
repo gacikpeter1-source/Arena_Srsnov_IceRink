@@ -28,6 +28,14 @@ const POLL_MS = 2500
 // sits there with nothing else to do.
 const POLL_TIMEOUT_MS = 30000
 const PHONE_POLL_TIMEOUT_MS = 180000
+// This is an unattended kiosk tablet that can sit open on the SELECT screen
+// for hours — an admin adding/removing a product or swapping its photo
+// should show up without someone walking over to reload the tablet.
+// Re-polling the catalog (rather than a Firestore onSnapshot listener)
+// matches this app's established "no real-time listener anywhere" stance
+// (see the Tournament live-scoreboard section of CLAUDE.md) — every other
+// "stay fresh" screen already uses setInterval, not onSnapshot.
+const PRODUCTS_POLL_MS = 15000
 
 function fmt(n: number): string {
   return n.toFixed(2).replace('.', ',')
@@ -125,10 +133,20 @@ export default function KioskPage() {
 
   useEffect(() => {
     if (!club) return
-    fetchKioskProducts(club.id).then((all) => {
-      setProducts(all.filter((p) => p.active))
-      setLoadingProducts(false)
-    })
+    let cancelled = false
+    const refresh = () => {
+      fetchKioskProducts(club.id).then((all) => {
+        if (cancelled) return
+        setProducts(all.filter((p) => p.active))
+        setLoadingProducts(false)
+      })
+    }
+    refresh()
+    const interval = setInterval(refresh, PRODUCTS_POLL_MS)
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
   }, [club])
 
   // Stripe redirects back here with ?status=success|cancelled&orderId=...
