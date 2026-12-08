@@ -209,13 +209,6 @@ export default function KioskPage() {
   const totalCount = cart.reduce((s, l) => s + l.qty, 0)
   const totalPrice = cart.reduce((s, l) => s + l.qty * l.unitPrice, 0)
 
-  // Tile columns match the real product count (capped at 4), and the whole
-  // grid is rendered at a fixed natural size then scaled to fill the kiosk
-  // screen via ScaleToFit (below) — not just packing as many fixed-size
-  // tiles per row as fit. A kiosk tablet is often tall (portrait), so
-  // filling the screen means growing to use real vertical room too, not
-  // only picking a column count from the available width.
-  const productColumns = Math.min(Math.max(products.length, 1), 4)
 
   const createOrderFromCart = (clubId: string) =>
     createKioskOrder({
@@ -353,19 +346,25 @@ export default function KioskPage() {
         <span className="shrink-0 text-xs text-text-muted mono">kiosk režim</span>
       </div>
 
-      {/* SELECT — tiles render at a fixed, generous natural size (240px,
-          columns set by productColumns above), anchored to the TOP of the
-          area (not vertically centered) with any leftover space simply
-          left blank below — a kiosk tablet is often tall (portrait), and
-          centering a handful of tiles mid-screen read as "stuck in the
-          middle" rather than a filled, top-anchored layout. The icon box
-          inside each tile is deliberately large (not a small badge) since
-          it's the placeholder for a future real product photo (scarf, hat,
-          ...) — sized now so a photo dropped in later still reads clearly
-          without another resize pass. The whole area is still capped at
-          max-w-5xl so it doesn't stretch indefinitely on a very wide
-          screen, and scrolls if a future, much larger catalog overflows
-          the visible height. */}
+      {/* SELECT — tiles render at a fixed, generous natural size (240px);
+          the COLUMN COUNT is left to CSS grid's own `auto-fit` rather than
+          computed in JS from product count — auto-fit works out how many
+          240px columns actually fit the real, live container width (and
+          collapses any left over beyond what's needed), so a narrow
+          portrait tablet automatically gets fewer, never-overflowing
+          columns and a wider one gets more, reacting live to rotation/
+          resize with no extra code. Anchored to the TOP of the area (not
+          vertically centered) with any leftover space simply left blank
+          below — a kiosk tablet is often tall (portrait), and centering a
+          handful of tiles mid-screen read as "stuck in the middle" rather
+          than a filled, top-anchored layout. The icon box inside each tile
+          is deliberately large (not a small badge) since it's the
+          placeholder for a future real product photo (scarf, hat, ...) —
+          sized now so a photo dropped in later still reads clearly without
+          another resize pass. The whole area is still capped at max-w-5xl
+          so tiles don't stretch indefinitely on a very wide screen, and
+          scrolls if a future, much larger catalog overflows the visible
+          height. */}
       {screen === 'select' && (
         <div className="flex-1 min-h-0 flex flex-col items-center">
           <div className="w-full max-w-5xl flex-1 min-h-0 px-4 sm:px-6 pt-4 overflow-y-auto">
@@ -374,7 +373,7 @@ export default function KioskPage() {
             ) : products.length === 0 ? (
               <p className="text-text-muted">Momentálne nie je k dispozícii žiadna ponuka.</p>
             ) : (
-              <div className="grid gap-4 justify-center" style={{ gridTemplateColumns: `repeat(${productColumns}, 240px)` }}>
+              <div className="grid gap-4 justify-center grid-cols-[repeat(auto-fit,240px)]">
                 {products.map((product) => {
                   const count = countByProduct(product.id)
                   const fromPrice = Math.min(...product.variants.map((v) => v.price))
