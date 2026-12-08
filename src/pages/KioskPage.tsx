@@ -353,7 +353,7 @@ export default function KioskPage() {
           very wide screen. */}
       {screen === 'select' && (
         <div className="flex-1 min-h-0 flex flex-col items-center">
-          <div className="w-full max-w-5xl flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pt-4 grid grid-cols-[repeat(auto-fill,minmax(130px,180px))] justify-center gap-3 sm:gap-4 content-start">
+          <div className="w-full max-w-5xl flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pt-4 grid grid-cols-[repeat(auto-fit,minmax(130px,180px))] justify-center gap-3 sm:gap-4 content-start">
             {loadingProducts ? (
               <p className="text-text-muted col-span-full">Načítava sa...</p>
             ) : products.length === 0 ? (
