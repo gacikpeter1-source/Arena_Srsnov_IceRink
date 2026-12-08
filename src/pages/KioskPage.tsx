@@ -209,6 +209,15 @@ export default function KioskPage() {
   const totalCount = cart.reduce((s, l) => s + l.qty, 0)
   const totalPrice = cart.reduce((s, l) => s + l.qty * l.unitPrice, 0)
 
+  // Tile columns match the real product count (capped at 4) instead of
+  // packing as many fixed-size tiles per row as fit — with few products
+  // (the common case here) this lets each tile genuinely grow to fill the
+  // screen, rather than sitting small just because a wider screen *could*
+  // fit more of them. All tiles in a row are still equal width (1fr each);
+  // max-w-[280px] on the tile itself (below) only stops a single tile from
+  // becoming absurdly huge on a very wide screen.
+  const productColumns = Math.min(Math.max(products.length, 1), 4)
+
   const createOrderFromCart = (clubId: string) =>
     createKioskOrder({
       clubId,
@@ -353,7 +362,10 @@ export default function KioskPage() {
           very wide screen. */}
       {screen === 'select' && (
         <div className="flex-1 min-h-0 flex flex-col items-center">
-          <div className="w-full max-w-5xl flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pt-4 grid grid-cols-[repeat(auto-fit,minmax(130px,180px))] justify-center gap-3 sm:gap-4 content-start">
+          <div
+            className="w-full max-w-5xl flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pt-4 grid gap-3 sm:gap-4 content-start"
+            style={{ gridTemplateColumns: `repeat(${productColumns}, minmax(0, 1fr))` }}
+          >
             {loadingProducts ? (
               <p className="text-text-muted col-span-full">Načítava sa...</p>
             ) : products.length === 0 ? (
@@ -367,7 +379,7 @@ export default function KioskPage() {
                     key={product.id}
                     type="button"
                     onClick={() => openDetail(product)}
-                    className="relative aspect-[4/3] rounded-2xl border border-border flex flex-col items-center justify-center gap-1.5 sm:gap-2 p-2.5 sm:p-3 hover:border-primary transition-colors"
+                    className="relative aspect-[4/3] w-full max-w-[280px] mx-auto rounded-2xl border border-border flex flex-col items-center justify-center gap-1.5 sm:gap-2 p-2.5 sm:p-3 hover:border-primary transition-colors"
                   >
                     {count > 0 && (
                       <span className="absolute -top-2.5 -right-2.5 min-w-[30px] h-7 sm:h-8 px-2 sm:px-2.5 rounded-full bg-primary text-primary-foreground flex items-center justify-center font-extrabold text-xs sm:text-sm shadow">
