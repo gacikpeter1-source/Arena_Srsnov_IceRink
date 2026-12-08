@@ -290,6 +290,12 @@ export default function MyAccountPage() {
   const redemptionFixed = club?.loyalty?.arena?.redemptionFixed
   const redemptionPercentTiers = club?.loyalty?.arena?.redemptionPercentTiers ?? []
   const selectedTier = redemptionPercentTiers.find((t) => t.percent.toString() === selectedTierPercent)
+  // A mode only ever counts as offerable when it's both configured AND
+  // its own toggle (AdminLoyaltyPage.tsx) hasn't been switched off — see
+  // LoyaltyDomainConfig.redemptionEnabled's own doc comment.
+  const redemptionEnabled = club?.loyalty?.arena?.redemptionEnabled
+  const fixedActive = !!redemptionFixed && redemptionEnabled?.fixed !== false
+  const percentActive = redemptionPercentTiers.length > 0 && redemptionEnabled?.percent !== false
 
   // Mirrors functions/src/loyalty.ts's own computeRedemption — purely for
   // a live preview; the server always re-validates and is the only thing
@@ -299,7 +305,7 @@ export default function MyAccountPage() {
     if (!selectedVariant || redemptionMode === 'none') {
       return { pointsNeeded: 0, freeTicketCount: 0, discountPercent: 0, totalAmount: baseTotal }
     }
-    if (redemptionMode === 'fixed' && redemptionFixed && Number.isInteger(parsedRedeemUnits) && parsedRedeemUnits >= 1) {
+    if (redemptionMode === 'fixed' && fixedActive && redemptionFixed && Number.isInteger(parsedRedeemUnits) && parsedRedeemUnits >= 1) {
       const freeTicketCount = Math.min(parsedRedeemUnits, parsedQuantity)
       const pointsNeeded = freeTicketCount * redemptionFixed.pointsPerTicket
       return {
@@ -309,12 +315,12 @@ export default function MyAccountPage() {
         totalAmount: selectedVariant.price * (parsedQuantity - freeTicketCount)
       }
     }
-    if (redemptionMode === 'percent' && selectedTier) {
+    if (redemptionMode === 'percent' && percentActive && selectedTier) {
       const discountPercent = Math.min(100, selectedTier.percent)
       return { pointsNeeded: selectedTier.points, freeTicketCount: 0, discountPercent, totalAmount: baseTotal * (1 - discountPercent / 100) }
     }
     return { pointsNeeded: 0, freeTicketCount: 0, discountPercent: 0, totalAmount: baseTotal }
-  }, [selectedVariant, parsedQuantity, redemptionMode, parsedRedeemUnits, redemptionFixed, selectedTier])
+  }, [selectedVariant, parsedQuantity, redemptionMode, parsedRedeemUnits, redemptionFixed, fixedActive, percentActive, selectedTier])
 
   // Redemption only ever applies to the single-selected case (its own
   // totalAmount already reflects that); with several ticket types picked
@@ -798,7 +804,11 @@ export default function MyAccountPage() {
 
               {selectedEntries.length > 1 && <p className="text-text-muted text-xs">{t('customer.multiTypeNote')}</p>}
 
-              {singleSelected && (redemptionFixed || redemptionPercentTiers.length > 0) && pointsAvailable > 0 && (
+              {singleSelected && pointsAvailable > 0 && !fixedActive && !percentActive && (redemptionFixed || redemptionPercentTiers.length > 0) && (
+                <p className="text-text-muted text-xs">{t('customer.redemptionInactive')}</p>
+              )}
+
+              {singleSelected && (fixedActive || percentActive) && pointsAvailable > 0 && (
                 <div className="space-y-2">
                   <Label htmlFor="redemptionMode" className="text-white">{t('customer.redemptionMode')}</Label>
                   <select
@@ -814,12 +824,12 @@ export default function MyAccountPage() {
                     className="w-full bg-background-dark border border-border text-white rounded-md px-3 py-2"
                   >
                     <option value="none" className="bg-background-dark text-white">{t('customer.redemptionNone')}</option>
-                    {redemptionFixed && (
+                    {fixedActive && redemptionFixed && (
                       <option value="fixed" className="bg-background-dark text-white">
                         {t('customer.redemptionModeFixed', { points: redemptionFixed.pointsPerTicket })}
                       </option>
                     )}
-                    {redemptionPercentTiers.length > 0 && (
+                    {percentActive && (
                       <option value="percent" className="bg-background-dark text-white">{t('customer.redemptionModePercent')}</option>
                     )}
                   </select>

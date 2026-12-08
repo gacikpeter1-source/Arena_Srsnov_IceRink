@@ -113,6 +113,17 @@ export interface LoyaltyDomainConfig {
   // need not sit on the same linear scale at all), not have the app
   // compute them from one ratio.
   redemptionPercentTiers?: { percent: number; points: number }[]
+  // Independent on/off switches per redemption mode, kept separate from
+  // the config values above — an owner can flip one off (e.g. a limited-
+  // time promo ended) without clearing pointsPerTicket/percentTiers, then
+  // flip it back on later with one tap instead of re-typing everything.
+  // Keyed by mode so a future third redemption mode just adds its own key
+  // here rather than needing a new field. Missing/unset reads as ON, not
+  // off — a club that configured one of these modes before this toggle
+  // existed must keep working exactly as before until the owner
+  // explicitly turns it off, same "don't silently change already-live
+  // behavior" stance `breakMinutes`'s own default already takes.
+  redemptionEnabled?: { fixed?: boolean; percent?: boolean }
 }
 
 // One module's on/off state. `enabled: false` (or the key missing

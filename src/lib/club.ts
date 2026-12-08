@@ -73,6 +73,19 @@ export async function updateArenaRedemptionConfig(clubId: string, update: ArenaR
 }
 
 /**
+ * Owner/superadmin-only, same rule as updateArenaRedemptionConfig above.
+ * Flips one redemption mode's own on/off switch — see
+ * LoyaltyDomainConfig.redemptionEnabled's own doc comment — independent
+ * of its stored pointsPerTicket/percentTiers, so turning a mode off and
+ * back on never requires re-entering its values.
+ */
+export async function setArenaRedemptionEnabled(clubId: string, mode: 'fixed' | 'percent', enabled: boolean): Promise<void> {
+  await updateDoc(doc(db, 'clubs', clubId), {
+    [`loyalty.arena.redemptionEnabled.${mode}`]: enabled
+  })
+}
+
+/**
  * Owner/superadmin-only, same rule/reasoning as updateArenaRedemptionConfig
  * above — sets the flat "points per ticket" rate the Digitálna pokladňa
  * cash register uses for its "Pripísať body za vstupenky" action (see

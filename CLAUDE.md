@@ -4996,6 +4996,36 @@ change at all since that field was already covered by the existing
 `isOwnerOrAbove` update rule on `clubs/{clubId}`. An unset/empty mode
 (written via `deleteField()`) is simply off.
 
+**Follow-up: an explicit on/off toggle per mode, independent of its
+stored values.** An owner wanted to switch a mode off temporarily (a
+promo ended, or to pause redemption for a while) without losing/re-typing
+`pointsPerTicket`/the whole tier list — clearing the config was the only
+"off" this originally had. `LoyaltyDomainConfig.redemptionEnabled?:
+{ fixed?: boolean; percent?: boolean }` (`src/types/index.ts`) is a small
+on/off map sitting alongside the config values, same shape precedent as
+`ClubEntitlement`'s own module map — keyed by mode so a future third
+redemption mode just adds its own key here. Missing/unset reads as ON,
+not off, so a club that configured a mode before this toggle existed
+keeps working exactly as before until the owner explicitly flips it —
+same non-breaking-by-default stance `breakMinutes` already takes.
+`setArenaRedemptionEnabled(clubId, mode, enabled)` (`lib/club.ts`) writes
+just that one dot-path field; `AdminLoyaltyPage.tsx` shows a status pill
+("Aktívne"/"Momentálne neaktívne") plus a Zapnúť/Vypnúť button next to
+each of the two mode headers, backed by local state synced from `club`
+(same pattern the page's existing `pointsPerTicket`/`tierRows` state
+already uses) so toggling doesn't need a page reload. A mode only counts
+as truly active when it's BOTH configured AND enabled
+(`fixedActive`/`percentActive`, computed the same way on every surface
+that offers a mode to a customer or cashier) — `computeRedemption`
+(`functions/src/loyalty.ts`) re-checks `redemptionEnabled` server-side
+before honoring a `'fixed'`/`'percent'` request (never trusting that the
+client correctly hid a disabled mode), `MyAccountPage.tsx`'s self-checkout
+dropdown and `DigitalCashRegisterPage.tsx`'s "Uplatniť zľavu alebo body"
+step both only list a mode when it's active, and either surface shows a
+plain "Momentálne neaktívne" notice in place of the picker when nothing
+is (distinct from the pre-existing "nothing is configured at all yet"
+message, which still points staff at the settings page).
+
 `computeRedemption` (`functions/src/loyalty.ts`) is the one shared
 calculation both payment paths use — given the config, a purchase's
 quantity/unit price, the chosen mode (`'fixed'` + how many tickets to

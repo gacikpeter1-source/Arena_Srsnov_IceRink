@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/contexts/AuthContext'
 import { useClubData } from '@/hooks/useClubData'
-import { updateArenaEarnConfig, updateArenaRedemptionConfig } from '@/lib/club'
+import { setArenaRedemptionEnabled, updateArenaEarnConfig, updateArenaRedemptionConfig } from '@/lib/club'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -50,12 +50,42 @@ export default function AdminLoyaltyPage() {
   const [savingConfig, setSavingConfig] = useState(false)
   const [configSaved, setConfigSaved] = useState(false)
 
+  // Independent on/off switches, kept separate from the saved values
+  // above — see LoyaltyDomainConfig.redemptionEnabled's own doc comment.
+  // Missing reads as ON (not off), matching that same backward-compatible
+  // default.
+  const [fixedEnabled, setFixedEnabled] = useState(true)
+  const [percentEnabled, setPercentEnabled] = useState(true)
+  const [togglingMode, setTogglingMode] = useState<'fixed' | 'percent' | null>(null)
+
   useEffect(() => {
     setEarnPointsPerTicket(club?.loyalty?.arena?.earnPointsPerTicket?.toString() ?? '')
     setPointsPerTicket(club?.loyalty?.arena?.redemptionFixed?.pointsPerTicket?.toString() ?? '')
     const tiers = club?.loyalty?.arena?.redemptionPercentTiers
     setTierRows(tiers && tiers.length > 0 ? tiers.map((t) => ({ percent: t.percent.toString(), points: t.points.toString() })) : [{ percent: '', points: '' }])
+    setFixedEnabled(club?.loyalty?.arena?.redemptionEnabled?.fixed !== false)
+    setPercentEnabled(club?.loyalty?.arena?.redemptionEnabled?.percent !== false)
   }, [club])
+
+  // A mode only actually does anything for a customer once it's both
+  // configured (has saved values) AND its own toggle is on.
+  const fixedConfigured = !!club?.loyalty?.arena?.redemptionFixed
+  const percentConfigured = (club?.loyalty?.arena?.redemptionPercentTiers?.length ?? 0) > 0
+  const fixedActive = fixedConfigured && fixedEnabled
+  const percentActive = percentConfigured && percentEnabled
+
+  const handleToggleMode = async (mode: 'fixed' | 'percent') => {
+    if (!club) return
+    const next = mode === 'fixed' ? !fixedEnabled : !percentEnabled
+    setTogglingMode(mode)
+    try {
+      await setArenaRedemptionEnabled(club.id, mode, next)
+      if (mode === 'fixed') setFixedEnabled(next)
+      else setPercentEnabled(next)
+    } finally {
+      setTogglingMode(null)
+    }
+  }
 
   if (!canConfigureRedemption) {
     return (
@@ -145,9 +175,32 @@ export default function AdminLoyaltyPage() {
       <div className="rounded-xl border border-border px-4 py-4 space-y-4 hover:border-primary transition-colors">
         <h2 className="text-white font-semibold text-base">{t('loyalty.redemptionConfigTitle')}</h2>
         <p className="text-text-secondary text-sm">{t('loyalty.redemptionConfigHint')}</p>
+        {!fixedActive && !percentActive && (
+          <p className="text-status-warning text-sm font-medium">{t('loyalty.inactive')}</p>
+        )}
         {configSaved && <p className="text-status-success text-sm">{t('loyalty.redemptionConfigSaved')}</p>}
         <div className="space-y-2 border-t border-border pt-3">
-          <p className="text-white text-sm font-medium">{t('loyalty.redemptionFixedTitle')}</p>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="text-white text-sm font-medium">{t('loyalty.redemptionFixedTitle')}</p>
+            <div className="flex items-center gap-2">
+              <span
+                className={`text-xs font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full ${
+                  fixedActive ? 'bg-status-success/15 text-status-success' : 'bg-background-dark text-text-muted'
+                }`}
+              >
+                {fixedActive ? t('loyalty.active') : t('loyalty.inactive')}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={togglingMode === 'fixed'}
+                onClick={() => handleToggleMode('fixed')}
+              >
+                {fixedEnabled ? t('loyalty.disable') : t('loyalty.enable')}
+              </Button>
+            </div>
+          </div>
           <div>
             <Label htmlFor="pointsPerTicket" className="text-white">{t('loyalty.pointsPerTicket')}</Label>
             <Input
@@ -162,7 +215,27 @@ export default function AdminLoyaltyPage() {
           </div>
         </div>
         <div className="space-y-2 border-t border-border pt-3">
-          <p className="text-white text-sm font-medium">{t('loyalty.redemptionPercentTitle')}</p>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="text-white text-sm font-medium">{t('loyalty.redemptionPercentTitle')}</p>
+            <div className="flex items-center gap-2">
+              <span
+                className={`text-xs font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full ${
+                  percentActive ? 'bg-status-success/15 text-status-success' : 'bg-background-dark text-text-muted'
+                }`}
+              >
+                {percentActive ? t('loyalty.active') : t('loyalty.inactive')}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={togglingMode === 'percent'}
+                onClick={() => handleToggleMode('percent')}
+              >
+                {percentEnabled ? t('loyalty.disable') : t('loyalty.enable')}
+              </Button>
+            </div>
+          </div>
           {tierRows.map((row, i) => (
             <div key={i} className="flex items-end gap-2">
               <div className="flex-1">

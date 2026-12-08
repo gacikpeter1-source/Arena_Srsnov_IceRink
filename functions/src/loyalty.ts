@@ -79,6 +79,10 @@ interface RedemptionConfig {
   // A curated list of discount tiers (percent + the points they cost) —
   // see LoyaltyDomainConfig's own doc comment in src/types/index.ts.
   redemptionPercentTiers?: { percent: number; points: number }[];
+  // Per-mode on/off switch, independent of the config above — see
+  // LoyaltyDomainConfig.redemptionEnabled's own doc comment. Missing
+  // means ON, same backward-compatible default as the client.
+  redemptionEnabled?: { fixed?: boolean; percent?: boolean };
 }
 
 interface RedemptionResult {
@@ -118,7 +122,7 @@ function computeRedemption(
       throw new HttpsError("invalid-argument", "Invalid redeemUnits.");
     }
     const cfg = config?.redemptionFixed;
-    if (!cfg || cfg.pointsPerTicket < 1) {
+    if (!cfg || cfg.pointsPerTicket < 1 || config?.redemptionEnabled?.fixed === false) {
       throw new HttpsError("failed-precondition", "Fixed point redemption is not configured for this club.");
     }
     const freeTicketCount = Math.min(redeemUnits, quantity);
@@ -132,7 +136,9 @@ function computeRedemption(
   if (typeof tierPercent !== "number") {
     throw new HttpsError("invalid-argument", "Missing tierPercent.");
   }
-  const tier = config?.redemptionPercentTiers?.find((t) => t.percent === tierPercent);
+  const tier = config?.redemptionEnabled?.percent === false
+    ? undefined
+    : config?.redemptionPercentTiers?.find((t) => t.percent === tierPercent);
   if (!tier) {
     throw new HttpsError("failed-precondition", "This discount tier is not configured for this club.");
   }

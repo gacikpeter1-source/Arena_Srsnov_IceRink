@@ -248,6 +248,12 @@ export default function DigitalCashRegisterPage() {
   const earnPointsPerTicket = club?.loyalty?.arena?.earnPointsPerTicket
   const redemptionFixed = club?.loyalty?.arena?.redemptionFixed
   const redemptionPercentTiers = club?.loyalty?.arena?.redemptionPercentTiers ?? []
+  // A mode only counts as usable here when it's both configured AND its
+  // own toggle (AdminLoyaltyPage.tsx) hasn't been switched off — see
+  // LoyaltyDomainConfig.redemptionEnabled's own doc comment.
+  const redemptionEnabled = club?.loyalty?.arena?.redemptionEnabled
+  const fixedActive = !!redemptionFixed && redemptionEnabled?.fixed !== false
+  const percentActive = redemptionPercentTiers.length > 0 && redemptionEnabled?.percent !== false
 
   useEffect(() => {
     if (!club) return
@@ -462,17 +468,19 @@ export default function DigitalCashRegisterPage() {
               <BackLink onClick={() => setStep('menu')} label={t('cashRegister.back')} />
               {!redemptionFixed && redemptionPercentTiers.length === 0 ? (
                 <p className="text-status-danger text-sm">{t('cashRegister.redeemNotConfigured')}</p>
+              ) : !fixedActive && !percentActive ? (
+                <p className="text-status-danger text-sm">{t('cashRegister.redeemInactive')}</p>
               ) : (
                 <>
                   <p className="text-text-secondary text-sm">{t('cashRegister.redeemHint')}</p>
-                  {redemptionPercentTiers.length > 0 && (
+                  {percentActive && (
                     <ModeButton
                       onClick={() => setStep('redeemPercentForm')}
                       title={t('cashRegister.redeemModePercent')}
                       hint={t('cashRegister.redeemModePercentHint')}
                     />
                   )}
-                  {redemptionFixed && (
+                  {fixedActive && redemptionFixed && (
                     <ModeButton
                       onClick={() => setStep('redeemFixedForm')}
                       title={t('cashRegister.redeemModeFixed', { points: redemptionFixed.pointsPerTicket })}
