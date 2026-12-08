@@ -117,9 +117,13 @@ export default function KioskItemBuyPage() {
       <BackButton fallback="/" />
 
       <div className="flex items-center gap-3">
-        <div className="h-12 w-12 rounded-xl border border-border flex items-center justify-center text-primary shrink-0">
-          <Ticket className="h-6 w-6" />
-        </div>
+        {product.imageUrl ? (
+          <img src={product.imageUrl} alt="" className="h-12 w-12 rounded-xl border border-border object-cover shrink-0" />
+        ) : (
+          <div className="h-12 w-12 rounded-xl border border-border flex items-center justify-center text-primary shrink-0">
+            <Ticket className="h-6 w-6" />
+          </div>
+        )}
         <h1 className="text-white text-xl font-bold">{product.name}</h1>
       </div>
 

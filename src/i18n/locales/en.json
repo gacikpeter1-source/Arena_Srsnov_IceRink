@@ -594,6 +594,8 @@
     "editProduct": "Edit item",
     "productName": "Name (shown to the customer)",
     "productNamePlaceholder": "e.g. Public skating",
+    "productImage": "Product photo",
+    "removeImage": "Remove photo",
     "variants": "Variants, prices & loyalty points",
     "variantNamePlaceholder": "e.g. Adults",
     "variantPointsPlaceholder": "points",

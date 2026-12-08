@@ -389,9 +389,13 @@ export default function KioskPage() {
                           ×{count}
                         </span>
                       )}
-                      <div className="h-40 w-40 rounded-2xl border border-border flex items-center justify-center text-primary">
-                        <Ticket className="h-16 w-16" />
-                      </div>
+                      {product.imageUrl ? (
+                        <img src={product.imageUrl} alt="" className="h-40 w-40 rounded-2xl border border-border object-cover" />
+                      ) : (
+                        <div className="h-40 w-40 rounded-2xl border border-border flex items-center justify-center text-primary">
+                          <Ticket className="h-16 w-16" />
+                        </div>
+                      )}
                       <p className="font-extrabold text-base text-center leading-tight">{product.name}</p>
                       <p className="mono text-text-muted text-sm">od {fmt(fromPrice)} €</p>
                     </button>

@@ -7,9 +7,10 @@ import {
   deleteKioskProduct,
   fetchKioskProducts,
   setKioskProductActive,
-  updateKioskProduct
+  updateKioskProduct,
+  uploadKioskProductImage
 } from '@/lib/kiosk'
-import { QrCode } from 'lucide-react'
+import { Image as ImageIcon, QrCode } from 'lucide-react'
 import { KioskProduct, KioskVariant } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -83,6 +84,14 @@ export default function AdminKioskPage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [variantRows, setVariantRows] = useState<VariantRow[]>([{ ...EMPTY_VARIANT_ROW }])
+  // Product photo — a newly-picked file waits here until submit (uploaded
+  // then, not immediately), `existingImageUrl` is what the product being
+  // edited already has, and `removeImage` is an explicit "clear it" flag;
+  // see handleSubmit for how these combine into KioskProductFields.imageUrl.
+  const [imageFile, setImageFile] = useState<File | null>(null)
+  const [imageFilePreview, setImageFilePreview] = useState<string | null>(null)
+  const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null)
+  const [removeImage, setRemoveImage] = useState(false)
   const [busy, setBusy] = useState(false)
   const [togglingId, setTogglingId] = useState<string | null>(null)
   const [formOpen, setFormOpen] = useState(false)
@@ -103,10 +112,25 @@ export default function AdminKioskPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [club])
 
+  // Object URLs must be revoked or they leak — recreated whenever a
+  // different file is picked, torn down on unmount/replacement either way.
+  useEffect(() => {
+    if (!imageFile) {
+      setImageFilePreview(null)
+      return
+    }
+    const url = URL.createObjectURL(imageFile)
+    setImageFilePreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [imageFile])
+
   const resetForm = () => {
     setEditingId(null)
     setName('')
     setVariantRows([{ ...EMPTY_VARIANT_ROW }])
+    setImageFile(null)
+    setExistingImageUrl(null)
+    setRemoveImage(false)
   }
 
   const openAddDialog = () => {
@@ -125,8 +149,24 @@ export default function AdminKioskPage() {
         points: v.loyaltyPointsEarned !== undefined ? String(v.loyaltyPointsEarned) : ''
       }))
     )
+    setImageFile(null)
+    setExistingImageUrl(product.imageUrl ?? null)
+    setRemoveImage(false)
     setFormOpen(true)
   }
+
+  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] ?? null
+    setImageFile(file)
+    if (file) setRemoveImage(false)
+  }
+
+  const handleRemoveImage = () => {
+    setImageFile(null)
+    setRemoveImage(true)
+  }
+
+  const imagePreview = imageFilePreview ?? (!removeImage ? existingImageUrl : null)
 
   const handleVariantChange = (index: number, field: 'name' | 'price' | 'points', value: string) => {
     setVariantRows((rows) => rows.map((r, i) => (i === index ? { ...r, [field]: value } : r)))
@@ -159,10 +199,21 @@ export default function AdminKioskPage() {
     if (!club || !staff || !canSubmit) return
     setBusy(true)
     try {
+      // undefined = leave whatever's already there untouched (update) /
+      // no photo (create); a string = a freshly-uploaded replacement;
+      // null = the user explicitly cleared it (handleRemoveImage).
+      let imageUrl: string | null | undefined
+      if (imageFile) {
+        imageUrl = await uploadKioskProductImage(club.id, imageFile)
+      } else if (removeImage) {
+        imageUrl = null
+      }
+
       if (editingId) {
         const existing = products.find((p) => p.id === editingId)
         await updateKioskProduct(editingId, {
           name: name.trim(),
+          ...(imageUrl !== undefined ? { imageUrl } : {}),
           variants: parsedVariants as KioskVariant[],
           active: existing?.active ?? true,
           sortOrder: existing?.sortOrder ?? products.length
@@ -171,6 +222,7 @@ export default function AdminKioskPage() {
         await createKioskProduct({
           clubId: club.id,
           name: name.trim(),
+          ...(imageUrl ? { imageUrl } : {}),
           variants: parsedVariants,
           active: true,
           sortOrder: products.length,
@@ -242,6 +294,13 @@ export default function AdminKioskPage() {
               key={product.id}
               className={`rounded-xl border border-border px-4 py-4 flex items-start gap-4 ${product.active ? '' : 'opacity-55'}`}
             >
+              {product.imageUrl ? (
+                <img src={product.imageUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg border border-border object-cover" />
+              ) : (
+                <div className="h-12 w-12 shrink-0 rounded-lg border border-border flex items-center justify-center text-text-muted">
+                  <ImageIcon className="h-5 w-5" />
+                </div>
+              )}
               <div className="flex-1 min-w-0 space-y-2">
                 <p className="text-white font-semibold text-base">{product.name}</p>
                 <div className="flex flex-wrap gap-2">
@@ -320,6 +379,33 @@ export default function AdminKioskPage() {
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t('kiosk.productNamePlaceholder')}
               />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="kioskImage">{t('kiosk.productImage')}</Label>
+              <div className="flex items-center gap-3">
+                {imagePreview ? (
+                  <img src={imagePreview} alt="" className="h-20 w-20 rounded-xl border border-border object-cover" />
+                ) : (
+                  <div className="h-20 w-20 rounded-xl border border-border flex items-center justify-center text-text-muted">
+                    <ImageIcon className="h-7 w-7" />
+                  </div>
+                )}
+                <div className="flex flex-col gap-1.5">
+                  <input
+                    id="kioskImage"
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImageChange}
+                    className="text-xs text-text-secondary file:mr-2 file:rounded-lg file:border file:border-border file:bg-transparent file:px-3 file:py-1.5 file:text-white file:text-xs"
+                  />
+                  {imagePreview && (
+                    <button type="button" onClick={handleRemoveImage} className="text-status-danger text-xs text-left">
+                      {t('kiosk.removeImage')}
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="space-y-2">

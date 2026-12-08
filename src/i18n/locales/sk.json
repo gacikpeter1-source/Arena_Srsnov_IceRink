@@ -594,6 +594,8 @@
     "editProduct": "Upraviť položku",
     "productName": "Názov (zobrazí sa zákazníkovi)",
     "productNamePlaceholder": "napr. Verejné korčuľovanie",
+    "productImage": "Obrázok produktu",
+    "removeImage": "Odstrániť obrázok",
     "variants": "Varianty, ceny a vernostné body",
     "variantNamePlaceholder": "napr. Dospelí",
     "variantPointsPlaceholder": "body",

@@ -520,6 +520,11 @@ export interface KioskProduct {
   id: string
   clubId: string
   name: string
+  // Product photo shown on the kiosk tile in place of the generic ticket
+  // icon (KioskPage.tsx/KioskItemBuyPage.tsx) — a Firebase Storage download
+  // URL, set via AdminKioskPage.tsx's image upload. Unset means "no photo
+  // yet", not a broken link — every display site falls back to the icon.
+  imageUrl?: string
   variants: KioskVariant[]
   active: boolean
   sortOrder: number

@@ -1,6 +1,7 @@
-import { collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
+import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
-import { db, functions } from './firebase'
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage'
+import { db, functions, storage } from './firebase'
 import { KioskOrder, KioskOrderLine, KioskProduct, KioskVariant } from '@/types'
 import { generateConfirmationCode, generateToken } from './utils'
 
@@ -17,9 +18,30 @@ export interface KioskVariantInput {
 
 export interface KioskProductFields {
   name: string
+  // Set to a fresh upload's URL (see uploadKioskProductImage below), left
+  // unset to keep whatever's already there (update) / have none (create),
+  // or explicitly `null` to clear an existing one — updateKioskProduct
+  // tells these apart (see its own comment).
+  imageUrl?: string | null
   variants: KioskVariantInput[]
   active: boolean
   sortOrder: number
+}
+
+// Storage path is keyed by a fresh random id, deliberately NOT the product
+// doc's own id — the product doc doesn't exist yet at create time (see
+// AdminKioskPage.tsx's submit handler: the image uploads first, then its
+// URL is included in the same createKioskProduct call), so there's no id
+// to key off yet. Re-uploading (replacing an existing photo) likewise just
+// gets its own fresh path rather than overwriting the old blob in place —
+// the old one is left behind as a harmless orphan, same "orphaned data
+// left in place" precedent this app already accepts elsewhere (old
+// divisionRules docs, stale occurrenceRooms keys, ...).
+export async function uploadKioskProductImage(clubId: string, file: File): Promise<string> {
+  const path = `kiosk-products/${clubId}/${generateToken(16)}`
+  const fileRef = ref(storage, path)
+  await uploadBytes(fileRef, file, { contentType: file.type })
+  return getDownloadURL(fileRef)
 }
 
 // Variant ids only ever need to be stable and unique within their own
@@ -43,10 +65,11 @@ export async function fetchKioskProducts(clubId: string): Promise<(KioskProduct 
 export async function createKioskProduct(
   input: KioskProductFields & { clubId: string; createdBy: string; createdByName: string }
 ): Promise<string> {
-  const ref = doc(collection(db, 'kioskProducts'))
-  await setDoc(ref, {
+  const docRef = doc(collection(db, 'kioskProducts'))
+  await setDoc(docRef, {
     clubId: input.clubId,
     name: input.name,
+    ...(input.imageUrl ? { imageUrl: input.imageUrl } : {}),
     variants: withVariantIds(input.variants),
     active: input.active,
     sortOrder: input.sortOrder,
@@ -54,7 +77,7 @@ export async function createKioskProduct(
     createdByName: input.createdByName,
     createdAt: serverTimestamp()
   })
-  return ref.id
+  return docRef.id
 }
 
 // Variants are always replaced wholesale (the edit form re-submits the
@@ -65,13 +88,24 @@ export async function createKioskProduct(
 // one here.
 export async function updateKioskProduct(
   id: string,
-  fields: { name: string; variants: (KioskVariant | KioskVariantInput)[]; active: boolean; sortOrder: number }
+  fields: {
+    name: string
+    // Omit entirely to leave the existing photo (or lack of one)
+    // untouched, a string for a freshly-uploaded replacement, or `null` to
+    // clear it (deleteField()) — AdminKioskPage.tsx only ever sends one of
+    // the latter two when the image actually changed in this edit.
+    imageUrl?: string | null
+    variants: (KioskVariant | KioskVariantInput)[]
+    active: boolean
+    sortOrder: number
+  }
 ): Promise<void> {
   const variants: KioskVariant[] = fields.variants.map((v) =>
     'id' in v && v.id ? v : { id: generateVariantId(), name: v.name, price: v.price }
   )
   await updateDoc(doc(db, 'kioskProducts', id), {
     name: fields.name,
+    ...(fields.imageUrl !== undefined ? { imageUrl: fields.imageUrl === null ? deleteField() : fields.imageUrl } : {}),
     variants,
     active: fields.active,
     sortOrder: fields.sortOrder
@@ -96,8 +130,8 @@ export async function deleteKioskProduct(id: string): Promise<void> {
 // ---------------------------------------------------------------------
 
 export async function createKioskOrder(input: { clubId: string; lines: KioskOrderLine[] }): Promise<string> {
-  const ref = doc(collection(db, 'kioskOrders'))
-  await setDoc(ref, {
+  const docRef = doc(collection(db, 'kioskOrders'))
+  await setDoc(docRef, {
     clubId: input.clubId,
     lines: input.lines,
     totalAmount: input.lines.reduce((sum, l) => sum + l.unitPrice * l.qty, 0),
@@ -107,7 +141,7 @@ export async function createKioskOrder(input: { clubId: string; lines: KioskOrde
     cancellationToken: generateToken(),
     createdAt: serverTimestamp()
   })
-  return ref.id
+  return docRef.id
 }
 
 export async function fetchKioskOrder(id: string): Promise<(KioskOrder & { id: string }) | null> {

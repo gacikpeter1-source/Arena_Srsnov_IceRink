@@ -5570,6 +5570,61 @@ unchanged — this is a pure markup swap, same as the three prior passes.
 Visual-only, so it needs only a frontend rebuild/redeploy — no Cloud
 Functions redeploy, no `firestore.rules`/`firestore.indexes.json` change.
 
+## Kiosk product photos — this app's first real use of Firebase Storage
+
+`AdminKioskPage.tsx`'s tiles (and the public `KioskPage.tsx`/
+`KioskItemBuyPage.tsx` ones they feed) only ever showed a generic `Ticket`
+icon — an owner asked to attach a real photo per product (a scarf, a hat,
+...) instead. `KioskProduct.imageUrl?: string` (`src/types/index.ts`) is a
+Firebase Storage download URL; every display site falls back to the same
+`Ticket` icon when it's unset, so an existing product with no photo is
+unaffected.
+
+**`src/lib/firebase.ts` already exported a `storage` client** (`getStorage(app)`)
+from day one, but nothing had ever actually used it — this is the first
+real feature built on it, which is why it needed its own `storage.rules`
+file (none existed before) and a new `"storage"` block in `firebase.json`
+pointing at it, alongside the existing `"firestore"`/`"functions"` ones.
+
+**`uploadKioskProductImage(clubId, file)`** (`src/lib/kiosk.ts`) is the one
+new Storage call — uploads to `kiosk-products/{clubId}/{randomToken}` and
+returns its download URL. The path is keyed by a **fresh random token**
+(`generateToken(16)`, the same helper this file already uses for
+`cancellationToken`), deliberately **not** the product's own doc id —
+`AdminKioskPage.tsx`'s submit handler uploads the image *before* the
+product doc exists at all (so its URL can go straight into the same
+`createKioskProduct` call that creates the doc, one write instead of
+create-then-update), so there's no id yet to key off. Replacing an
+existing photo likewise just gets a brand-new path rather than overwriting
+the old blob in place — the old one is left behind as a harmless orphan,
+same "orphaned data left in place" precedent this app already accepts
+elsewhere (old `divisionRules` docs, a stale `occurrenceRooms` key, ...).
+
+**`KioskProductFields.imageUrl` has three distinct states**, not just
+set/unset: omitted (`updateKioskProduct` leaves whatever's already there
+untouched), a string (a freshly-uploaded replacement), or `null`
+(explicitly cleared via `AdminKioskPage.tsx`'s own "Odstrániť obrázok"
+button, written as `deleteField()`). `createKioskProduct` only ever sees
+the first two (a brand-new product can't yet have an existing photo to
+leave alone or clear).
+
+**`storage.rules`** mirrors `firestore.rules`' `isOwnerOrAbove()` gate on
+`AdminKioskPage.tsx` itself (owner/superadmin only) via a cross-service
+`firestore.get()` read — Storage rules can't share helper functions with
+`firestore.rules`, so the role check is re-derived inline rather than
+imported. Read is fully public (no login) — the kiosk tablet and the
+public per-item QR buy page both need to show the photo with no session
+at all, same reasoning every other customer-facing asset in this app's
+Firestore rules is public-read. Also caps uploads at 5MB and requires an
+`image/*` content type, as a basic sanity guard rather than a security
+boundary.
+
+**Deploying this needs one extra one-time step** beyond the usual
+`firebase deploy --only functions`: `firebase deploy --only storage` (or
+`firebase deploy` with no `--only` flag) to push `storage.rules` — a
+plain frontend redeploy alone won't apply it, and uploads would otherwise
+fail against Storage's default (deny-all) rules.
+
 ## Header dropdown reorganized into 3 collapsible sections
 
 `HeaderMenu.tsx`'s dropdown had grown into one long flat list of 15+ nav
