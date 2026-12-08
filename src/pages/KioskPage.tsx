@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Ticket, ShoppingCart, ChevronLeft, CreditCard, Printer, Mail, QrCode, CheckCircle2, Minus, Plus, X } from 'lucide-react'
 import { useClubData } from '@/hooks/useClubData'
+import ScaleToFit from '@/components/ScaleToFit'
 import {
   createKioskCheckoutSession,
   createKioskOrder,
@@ -209,13 +210,12 @@ export default function KioskPage() {
   const totalCount = cart.reduce((s, l) => s + l.qty, 0)
   const totalPrice = cart.reduce((s, l) => s + l.qty * l.unitPrice, 0)
 
-  // Tile columns match the real product count (capped at 4) instead of
-  // packing as many fixed-size tiles per row as fit — with few products
-  // (the common case here) this lets each tile genuinely grow to fill the
-  // screen, rather than sitting small just because a wider screen *could*
-  // fit more of them. All tiles in a row are still equal width (1fr each);
-  // max-w-[280px] on the tile itself (below) only stops a single tile from
-  // becoming absurdly huge on a very wide screen.
+  // Tile columns match the real product count (capped at 4), and the whole
+  // grid is rendered at a fixed natural size then scaled to fill the kiosk
+  // screen via ScaleToFit (below) — not just packing as many fixed-size
+  // tiles per row as fit. A kiosk tablet is often tall (portrait), so
+  // filling the screen means growing to use real vertical room too, not
+  // only picking a column count from the available width.
   const productColumns = Math.min(Math.max(products.length, 1), 4)
 
   const createOrderFromCart = (clubId: string) =>
@@ -354,46 +354,49 @@ export default function KioskPage() {
         <span className="shrink-0 text-xs text-text-muted mono">kiosk režim</span>
       </div>
 
-      {/* SELECT — fluid grid (no fixed breakpoints): tile width stays
-          between MIN/MAX via auto-fill, so a phone gets 2 narrow columns
-          and a wide tablet/monitor gets several comfortably-sized ones
-          instead of a handful of oversized tiles. The whole area is capped
-          at max-w-5xl and centered so it doesn't stretch indefinitely on a
-          very wide screen. */}
+      {/* SELECT — tiles render at a fixed natural size (220px, columns set
+          by productColumns above) and the whole grid is scaled to fill the
+          available area via ScaleToFit, same "no scrolling, adapt to
+          screen size" mechanism the TV boards already use — a kiosk tablet
+          is often tall (portrait), so a handful of products should grow to
+          use real vertical room, not just pick a column count from width.
+          The whole area is still capped at max-w-5xl so it doesn't stretch
+          indefinitely on a very wide screen. */}
       {screen === 'select' && (
         <div className="flex-1 min-h-0 flex flex-col items-center">
-          <div
-            className="w-full max-w-5xl flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 pt-4 grid gap-3 sm:gap-4 content-start"
-            style={{ gridTemplateColumns: `repeat(${productColumns}, minmax(0, 1fr))` }}
-          >
+          <div className="w-full max-w-5xl flex-1 min-h-0 px-4 sm:px-6 pt-4 flex flex-col">
             {loadingProducts ? (
-              <p className="text-text-muted col-span-full">Načítava sa...</p>
+              <p className="text-text-muted">Načítava sa...</p>
             ) : products.length === 0 ? (
-              <p className="text-text-muted col-span-full">Momentálne nie je k dispozícii žiadna ponuka.</p>
+              <p className="text-text-muted">Momentálne nie je k dispozícii žiadna ponuka.</p>
             ) : (
-              products.map((product) => {
-                const count = countByProduct(product.id)
-                const fromPrice = Math.min(...product.variants.map((v) => v.price))
-                return (
-                  <button
-                    key={product.id}
-                    type="button"
-                    onClick={() => openDetail(product)}
-                    className="relative aspect-[4/3] w-full max-w-[280px] mx-auto rounded-2xl border border-border flex flex-col items-center justify-center gap-1.5 sm:gap-2 p-2.5 sm:p-3 hover:border-primary transition-colors"
-                  >
-                    {count > 0 && (
-                      <span className="absolute -top-2.5 -right-2.5 min-w-[30px] h-7 sm:h-8 px-2 sm:px-2.5 rounded-full bg-primary text-primary-foreground flex items-center justify-center font-extrabold text-xs sm:text-sm shadow">
-                        ×{count}
-                      </span>
-                    )}
-                    <div className="h-11 w-11 sm:h-14 sm:w-14 rounded-2xl border border-border flex items-center justify-center text-primary">
-                      <Ticket className="h-5 w-5 sm:h-7 sm:w-7" />
-                    </div>
-                    <p className="font-extrabold text-sm sm:text-base text-center leading-tight">{product.name}</p>
-                    <p className="mono text-text-muted text-xs sm:text-sm">od {fmt(fromPrice)} €</p>
-                  </button>
-                )
-              })
+              <ScaleToFit className="flex-1 min-h-0 w-full">
+                <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(${productColumns}, 220px)` }}>
+                  {products.map((product) => {
+                    const count = countByProduct(product.id)
+                    const fromPrice = Math.min(...product.variants.map((v) => v.price))
+                    return (
+                      <button
+                        key={product.id}
+                        type="button"
+                        onClick={() => openDetail(product)}
+                        className="relative aspect-[4/3] w-[220px] rounded-2xl border border-border flex flex-col items-center justify-center gap-2 p-3 hover:border-primary transition-colors"
+                      >
+                        {count > 0 && (
+                          <span className="absolute -top-2.5 -right-2.5 min-w-[30px] h-8 px-2.5 rounded-full bg-primary text-primary-foreground flex items-center justify-center font-extrabold text-sm shadow">
+                            ×{count}
+                          </span>
+                        )}
+                        <div className="h-14 w-14 rounded-2xl border border-border flex items-center justify-center text-primary">
+                          <Ticket className="h-7 w-7" />
+                        </div>
+                        <p className="font-extrabold text-base text-center leading-tight">{product.name}</p>
+                        <p className="mono text-text-muted text-sm">od {fmt(fromPrice)} €</p>
+                      </button>
+                    )
+                  })}
+                </div>
+              </ScaleToFit>
             )}
           </div>
 
