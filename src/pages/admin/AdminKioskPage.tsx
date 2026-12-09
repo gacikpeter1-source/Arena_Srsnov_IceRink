@@ -292,35 +292,35 @@ export default function AdminKioskPage() {
           {products.map((product) => (
             <div
               key={product.id}
-              className={`rounded-xl border border-border px-4 py-4 flex items-start gap-4 ${product.active ? '' : 'opacity-55'}`}
+              className={`rounded-xl border border-border px-4 py-4 flex flex-col gap-3 ${product.active ? '' : 'opacity-55'}`}
             >
-              {product.imageUrl ? (
-                <img src={product.imageUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg border border-border object-cover" />
-              ) : (
-                <div className="h-12 w-12 shrink-0 rounded-lg border border-border flex items-center justify-center text-text-muted">
-                  <ImageIcon className="h-5 w-5" />
+              <div className="flex items-start gap-4">
+                {product.imageUrl ? (
+                  <img src={product.imageUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg border border-border object-cover" />
+                ) : (
+                  <div className="h-12 w-12 shrink-0 rounded-lg border border-border flex items-center justify-center text-text-muted">
+                    <ImageIcon className="h-5 w-5" />
+                  </div>
+                )}
+                <div className="flex-1 min-w-0 space-y-2">
+                  <p className="text-white font-semibold text-base">{product.name}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {product.variants.map((v) => (
+                      <span
+                        key={v.id}
+                        className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs text-text-secondary"
+                      >
+                        {v.name}
+                        <span className="text-primary font-semibold mono">{v.price.toFixed(2).replace('.', ',')} €</span>
+                        {!!v.loyaltyPointsEarned && (
+                          <span className="text-status-success font-semibold mono">
+                            {t('kiosk.pointsBadge', { points: v.loyaltyPointsEarned })}
+                          </span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
                 </div>
-              )}
-              <div className="flex-1 min-w-0 space-y-2">
-                <p className="text-white font-semibold text-base">{product.name}</p>
-                <div className="flex flex-wrap gap-2">
-                  {product.variants.map((v) => (
-                    <span
-                      key={v.id}
-                      className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs text-text-secondary"
-                    >
-                      {v.name}
-                      <span className="text-primary font-semibold mono">{v.price.toFixed(2).replace('.', ',')} €</span>
-                      {!!v.loyaltyPointsEarned && (
-                        <span className="text-status-success font-semibold mono">
-                          {t('kiosk.pointsBadge', { points: v.loyaltyPointsEarned })}
-                        </span>
-                      )}
-                    </span>
-                  ))}
-                </div>
-              </div>
-              <div className="flex flex-col items-end gap-2 shrink-0">
                 <button
                   type="button"
                   role="switch"
@@ -328,7 +328,7 @@ export default function AdminKioskPage() {
                   aria-label={product.active ? t('kiosk.deactivate', { name: product.name }) : t('kiosk.activate', { name: product.name })}
                   disabled={togglingId === product.id}
                   onClick={() => handleToggleActive(product)}
-                  className="relative w-11 h-6 rounded-full border-none cursor-pointer disabled:opacity-50"
+                  className="relative w-11 h-6 shrink-0 rounded-full border-none cursor-pointer disabled:opacity-50"
                   style={{ background: product.active ? '#22c55e' : '#3a3a3a' }}
                 >
                   <span
@@ -336,23 +336,23 @@ export default function AdminKioskPage() {
                     style={{ left: product.active ? '22px' : '2px' }}
                   />
                 </button>
-                <div className="flex gap-1">
-                  <Button type="button" variant="outline" size="sm" onClick={() => setQrProduct(product)} aria-label={t('kiosk.itemQrTitle', { name: product.name })}>
-                    <QrCode className="h-4 w-4" />
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => handleEdit(product)}>
-                    {t('common.edit')}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="text-status-danger"
-                    onClick={() => handleDelete(product)}
-                  >
-                    {t('common.delete')}
-                  </Button>
-                </div>
+              </div>
+              <div className="flex flex-wrap justify-end gap-1">
+                <Button type="button" variant="outline" size="sm" onClick={() => setQrProduct(product)} aria-label={t('kiosk.itemQrTitle', { name: product.name })}>
+                  <QrCode className="h-4 w-4" />
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => handleEdit(product)}>
+                  {t('common.edit')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="text-status-danger"
+                  onClick={() => handleDelete(product)}
+                >
+                  {t('common.delete')}
+                </Button>
               </div>
             </div>
           ))}
