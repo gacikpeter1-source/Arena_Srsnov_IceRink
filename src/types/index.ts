@@ -498,6 +498,27 @@ export interface PhoneQrCode {
   createdAt: Date
 }
 
+// A short-lived QR an owner/superadmin can generate (AdminQrPanel.tsx)
+// purely to exercise the physical ESP32 turnstile gate end to end
+// (gateScanCheckIn, functions/src/gate.ts) without a real purchase or
+// registration first. Unlike every real ticket/voucher/order type this
+// app's gate already recognizes, scanning one of these NEVER marks it
+// "used" — gateScanCheckIn's own branch for this collection is a plain
+// read-and-compare, not a transaction that flips a status field — so the
+// same code can be rescanned over and over while testing wiring/hardware.
+// `expiresAt` keeps an old one from lingering as a permanent backdoor
+// once testing is done; the owner can also just delete it outright.
+export interface GateTestCode {
+  id: string
+  clubId: string
+  token: string
+  label?: string
+  createdBy: string
+  createdByName: string
+  createdAt: Date
+  expiresAt: Date
+}
+
 // A priced variant of a KioskProduct below (e.g. "Dospelí"/"Dieťa"/"S
 // voucherom" for "Verejné korčuľovanie") — `id` is a stable per-variant key
 // (not a Firestore doc id of its own; variants live inline on their

@@ -317,7 +317,13 @@
     "freeIceListQrDesc": "Po naskenovaní sa otvorí jednoduchý zoznam voľných termínov (deň, čas, zóna) s tlačidlom Rezervovať — zákazník si vyberie, či chce poslať SMS alebo (po zapnutí v budúcnosti) rezervovať priamo cez appku. Telefónne číslo nižšie sa použije pre tlačidlo SMS.",
     "freeIceSmsPhoneField": "Telefónne číslo pre SMS rezervácie",
     "freeIceSmsPhoneSave": "Uložiť",
-    "freeIceListQrLabel": "Zoznam voľných ľadov"
+    "freeIceListQrLabel": "Zoznam voľných ľadov",
+    "gateTestQrTitle": "Testovací QR kód pre bránu",
+    "gateTestQrDesc": "Len pre majiteľa/superadmina — slúži na otestovanie turniketu bez nutnosti prejsť celým platobným procesom. Appka tento kód vždy vyhodnotí ako nepoužitý, takže ho môžete naskenovať koľkokoľvek potrebujete. Automaticky prestane platiť po 24 hodinách, alebo ho môžete kedykoľvek zmazať ručne.",
+    "gateTestQrGenerate": "Vygenerovať nový testovací kód",
+    "gateTestQrNone": "Zatiaľ nebol vygenerovaný žiadny testovací kód.",
+    "gateTestQrExpiresAt": "Platný do {{date}}",
+    "gateTestQrDelete": "Zmazať"
   },
   "trainingCalendar": {
     "manageNotice": "Ste tréner alebo personál klubu?",

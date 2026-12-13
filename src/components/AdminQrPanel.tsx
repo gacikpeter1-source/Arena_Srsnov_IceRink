@@ -4,9 +4,10 @@ import { useAuth } from '@/contexts/AuthContext'
 import { computeDaySchedule } from '@/lib/schedule'
 import { fetchScheduleOverride } from '@/lib/scheduleOverrides'
 import { createPhoneQrCode, deletePhoneQrCode, fetchPhoneQrCodes, setPhoneQrCodeShowOnStriedacka } from '@/lib/phoneQrCodes'
+import { createGateTestCode, deleteGateTestCode, fetchGateTestCodes } from '@/lib/gateTestCodes'
 import { updateFreeIceSmsPhone } from '@/lib/club'
 import { formatDateISO, localizedName } from '@/lib/utils'
-import { Club, PhoneQrCode, Rink, ScheduleOverride, TimeSlotConfig, Zone } from '@/types'
+import { Club, GateTestCode, PhoneQrCode, Rink, ScheduleOverride, TimeSlotConfig, Zone } from '@/types'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Button } from './ui/button'
 import { Label } from './ui/label'
@@ -94,6 +95,44 @@ export default function AdminQrPanel({ club, rinks, zones, timeSlotConfigs }: Ad
       window.location.reload()
     } finally {
       setFreeIceSmsSaving(false)
+    }
+  }
+
+  // 6. Gate hardware test QR — owner/superadmin only (narrower than the
+  // rest of this panel, which any active staff role can use), so it's a
+  // separate check rather than reusing the component's own access guard.
+  // See GateTestCode in src/types/index.ts and gateScanCheckIn
+  // (functions/src/gate.ts) for the full reasoning: unlike every other QR
+  // on this page, scanning this one never marks anything "used", so it
+  // can be rescanned repeatedly while testing the turnstile.
+  const canManageTestGate = staff?.role === 'owner' || staff?.role === 'superadmin'
+  const [testCodes, setTestCodes] = useState<GateTestCode[]>([])
+  const [testCodeBusy, setTestCodeBusy] = useState(false)
+  const [testCodeDeletingId, setTestCodeDeletingId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!canManageTestGate) return
+    fetchGateTestCodes(club.id).then(setTestCodes)
+  }, [club.id, canManageTestGate])
+
+  const handleCreateTestCode = async () => {
+    if (!user || !staff) return
+    setTestCodeBusy(true)
+    try {
+      const created = await createGateTestCode({ clubId: club.id, createdBy: user.uid, createdByName: staff.name })
+      setTestCodes((prev) => [...prev, created])
+    } finally {
+      setTestCodeBusy(false)
+    }
+  }
+
+  const handleDeleteTestCode = async (id: string) => {
+    setTestCodeDeletingId(id)
+    try {
+      await deleteGateTestCode(id)
+      setTestCodes((prev) => prev.filter((c) => c.id !== id))
+    } finally {
+      setTestCodeDeletingId(null)
     }
   }
 
@@ -360,6 +399,48 @@ export default function AdminQrPanel({ club, rinks, zones, timeSlotConfigs }: Ad
 
           <QrCodeDisplay value={`${origin}/vl`} filename="free-ice-list-qr.png" label={t('admin.freeIceListQrLabel')} />
         </div>
+
+        {/* 6. Gate hardware test QR — owner/superadmin only, see the
+            canManageTestGate state above for why. */}
+        {canManageTestGate && (
+          <div>
+            <h3 className="text-white text-sm font-semibold mb-2">{t('admin.gateTestQrTitle')}</h3>
+            <p className="text-text-secondary text-sm mb-3">{t('admin.gateTestQrDesc')}</p>
+
+            <Button
+              onClick={handleCreateTestCode}
+              disabled={testCodeBusy}
+              className="bg-primary hover:bg-primary-gold text-primary-foreground mb-4"
+            >
+              {t('admin.gateTestQrGenerate')}
+            </Button>
+
+            {testCodes.length === 0 ? (
+              <p className="text-text-muted text-sm">{t('admin.gateTestQrNone')}</p>
+            ) : (
+              <div className="flex flex-wrap gap-4">
+                {testCodes.map((code) => (
+                  <div key={code.id} className="flex flex-col items-center gap-2">
+                    <QrCodeDisplay
+                      value={`${origin}/gate-test/${code.id}/${code.token}`}
+                      filename={`gate-test-${code.id}-qr.png`}
+                      label={t('admin.gateTestQrExpiresAt', { date: code.expiresAt.toLocaleString(i18n.language) })}
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={testCodeDeletingId === code.id}
+                      onClick={() => handleDeleteTestCode(code.id)}
+                      className="w-full"
+                    >
+                      {t('admin.gateTestQrDelete')}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </CardContent>
     </Card>
   )

@@ -72,6 +72,15 @@ const KIOSK_CHECKIN_PATH = /^\/kiosk\/vstup\/([^/]+)\/([^/]+)$/;
 // `?ticket=` param to resolve here either.
 const CREDIT_VOUCHER_PATH = /^\/kredit\/vstupenka\/([^/]+)\/([^/]+)$/;
 
+// A staff-only hardware-testing QR (AdminQrPanel.tsx, owner/superadmin —
+// see GateTestCode in src/types/index.ts) — deliberately recognized
+// BEFORE every real ticket/order/voucher type below, and deliberately
+// never consumed/marked used (a plain read-and-compare, no transaction),
+// so the same code can be rescanned any number of times while testing
+// the turnstile. `expiresAt` is still enforced, so an old test code
+// doesn't linger as a permanent backdoor once testing is done.
+const GATE_TEST_PATH = /^\/gate-test\/([^/]+)\/([^/]+)$/;
+
 /**
  * Polled-into by the ESP32's GM65 barcode/QR module (see
  * hardware/esp32-turnstile-gate) as `GET /gateScanCheckIn?data=<urlencoded
@@ -110,6 +119,31 @@ export const gateScanCheckIn = onRequest(async (req, res) => {
     ticketId = parsed.searchParams.get("ticket");
   } catch {
     res.status(200).send("0");
+    return;
+  }
+
+  const testMatch = pathname.match(GATE_TEST_PATH);
+  if (testMatch) {
+    const [, codeId, token] = testMatch;
+    const db = getFirestore();
+    let shouldOpenTest = false;
+    try {
+      const snap = await db.doc(`gateTestCodes/${codeId}`).get();
+      if (snap.exists) {
+        const code = snap.data() as { clubId?: string; token?: string; expiresAt?: Timestamp };
+        if (
+          code.clubId === clubId &&
+          code.token === token &&
+          code.expiresAt &&
+          code.expiresAt.toMillis() > Date.now()
+        ) {
+          shouldOpenTest = true;
+        }
+      }
+    } catch (err) {
+      logger.error("gateScanCheckIn: failed to validate gate test code", err);
+    }
+    res.status(200).send(shouldOpenTest ? "1" : "0");
     return;
   }
 

@@ -317,7 +317,13 @@
     "freeIceListQrDesc": "Scanning it opens a simple list of free ice slots (day, time, zone) with a Reserve button — the customer chooses to send an SMS or (once switched on later) reserve directly through the app. The phone number below is what the SMS button texts.",
     "freeIceSmsPhoneField": "Phone number for SMS reservations",
     "freeIceSmsPhoneSave": "Save",
-    "freeIceListQrLabel": "Free ice list"
+    "freeIceListQrLabel": "Free ice list",
+    "gateTestQrTitle": "Gate test QR code",
+    "gateTestQrDesc": "Owner/superadmin only — lets you test the turnstile without going through a real purchase first. The app always treats this code as unused, so you can scan it as many times as you need. It stops working on its own after 24 hours, or you can delete it manually at any time.",
+    "gateTestQrGenerate": "Generate a new test code",
+    "gateTestQrNone": "No test code has been generated yet.",
+    "gateTestQrExpiresAt": "Valid until {{date}}",
+    "gateTestQrDelete": "Delete"
   },
   "trainingCalendar": {
     "manageNotice": "Are you a trainer or club staff?",

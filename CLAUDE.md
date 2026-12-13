@@ -5718,6 +5718,40 @@ a kiosk order with no entry-granting line, or a voucher with
 (`qrScan.noEntryProduct`) in place of the "Mark present" button instead
 of letting staff check it in for rink entry.
 
+## Gate hardware test QR code
+
+Built while physically wiring up the W5500 Ethernet module on the
+turnstile — testing the real ESP32→`gateScanCheckIn` round trip
+previously meant going through an entire purchase flow just to get a
+real, valid, unused ticket QR, every single time. `GateTestCode`
+(`src/types/index.ts`, `src/lib/gateTestCodes.ts`) is a dedicated staff
+tool for this: owner/superadmin only — a new section at the bottom of
+`AdminQrPanel.tsx`, gated narrower than every other QR tool on that same
+page (`staff.role === 'owner' || 'superadmin'`, not the usual "any active
+staff role"), since this one's whole purpose is a repeatable
+gate-opening bypass.
+
+**Deliberately never consumed, unlike every other QR this app's gate
+recognizes.** `gateScanCheckIn` (`functions/src/gate.ts`) checks a scanned
+`/gate-test/:codeId/:token` URL against the matching `gateTestCodes/{id}`
+doc with a plain read-and-compare (`clubId`+`token` match, not expired)
+— no transaction, no status flip, nothing written back at all — so the
+exact same generated code can be scanned over and over while testing
+wiring/hardware, matching the explicit ask ("appka by tento QR kód
+registrovala vždy ako nepoužitý"). This branch is checked first, ahead of
+every real ticket/order/voucher type.
+
+**Still time-boxed, so it can't become a permanent backdoor.** Each
+generated code carries its own `expiresAt` (`GATE_TEST_CODE_VALIDITY_HOURS`,
+24) — `gateScanCheckIn` denies (`"0"`) once that's passed, same as it
+would for a garbled scan. The admin panel also shows a plain "Zmazať"
+button per code so an owner can revoke one immediately once a test
+session is done, rather than waiting out the 24 hours. `firestore.rules`'
+`gateTestCodes` rule is `isOwnerOrAbove()` for read/create/delete — no
+update rule at all, since a code is never edited, only (re)generated or
+deleted; `gateScanCheckIn` itself is Admin SDK and bypasses this
+entirely, same as reading every other collection it checks.
+
 ## Header dropdown reorganized into 3 collapsible sections
 
 `HeaderMenu.tsx`'s dropdown had grown into one long flat list of 15+ nav

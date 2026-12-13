@@ -612,6 +612,17 @@ service cloud.firestore {
       allow create, update, delete: if isStaffMember();
     }
 
+    // A short-lived QR an owner/superadmin can generate (AdminQrPanel.tsx)
+    // purely to exercise the physical ESP32 turnstile gate without a real
+    // purchase/registration first — see GateTestCode in src/types/index.ts
+    // and gateScanCheckIn (functions/src/gate.ts, Admin SDK, bypasses
+    // these rules entirely) for the full reasoning. Owner/superadmin only
+    // — deliberately narrower than every other QR tool on that same page,
+    // since this one's whole point is a repeatable gate-opening bypass.
+    match /gateTestCodes/{id} {
+      allow read, create, delete: if isOwnerOrAbove();
+    }
+
     // ---------------------------------------------------------------
     // Cognitive training ("Kognitívny tréning") — see src/types/index.ts
     // for the full data model rationale. The TV screen has no login, so
