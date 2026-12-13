@@ -149,6 +149,12 @@ unsigned long lastPollMs = 0;
 unsigned long lastLinkCheckMs = 0;
 bool usingEthernet = false;      // true = currently talking over the W5500, false = WiFi
 bool ethernetHwReady = false;    // SPI.begin()+Ethernet.init() done — independent of link/DHCP
+int consecutiveLinkOffReadings = 0;
+// A single flaky linkStatus() read (loose SPI wiring, a marginal cable)
+// shouldn't be enough to tear down a working LAN connection and force a
+// full WiFi reconnect — require this many consecutive LINK_CHECK_INTERVAL_MS-
+// apart LinkOFF readings (~10s total) before actually falling back.
+const int LINK_OFF_CONFIRM_READINGS = 2;
 
 // Every on-screen status is exactly two short lines — this is the one
 // place that ever writes to the OLED, so every message in the whole
@@ -435,9 +441,26 @@ void checkNetworkHealth() {
 
   if (usingEthernet) {
     if (Ethernet.linkStatus() == LinkOFF) {
-      Serial.println("LAN kabel odpojeny, prepinam na WiFi");
-      usingEthernet = false;
-      connectWifi();
+      consecutiveLinkOffReadings++;
+      // Diagnostic: tells us whether the W5500 chip itself is still
+      // responding over SPI at all (EthernetW5500) or not
+      // (EthernetNoHardware, e.g. a loose SCLK/MOSI/MISO/CS wire) —
+      // distinguishes "link genuinely down" from "can't even talk to the chip".
+      Serial.print("LAN: hardwareStatus=");
+      switch (Ethernet.hardwareStatus()) {
+        case EthernetNoHardware: Serial.println("EthernetNoHardware"); break;
+        case EthernetW5500: Serial.println("EthernetW5500"); break;
+        default: Serial.println(String((int)Ethernet.hardwareStatus())); break;
+      }
+      Serial.println("LAN: link nezisteny (" + String(consecutiveLinkOffReadings) + "/" + String(LINK_OFF_CONFIRM_READINGS) + ")");
+      if (consecutiveLinkOffReadings >= LINK_OFF_CONFIRM_READINGS) {
+        Serial.println("LAN kabel odpojeny (potvrdene), prepinam na WiFi");
+        usingEthernet = false;
+        consecutiveLinkOffReadings = 0;
+        connectWifi();
+      }
+    } else {
+      consecutiveLinkOffReadings = 0;
     }
     return;
   }
@@ -445,6 +468,7 @@ void checkNetworkHealth() {
   // Currently on WiFi — if a cable gets plugged in later, switch to LAN.
   if (tryStartEthernet()) {
     usingEthernet = true;
+    consecutiveLinkOffReadings = 0;
     Serial.println("LAN kabel zistovany, prepinam z WiFi na LAN");
     showStatus("Prepnute na LAN", Ethernet.localIP().toString());
     delay(1500);
