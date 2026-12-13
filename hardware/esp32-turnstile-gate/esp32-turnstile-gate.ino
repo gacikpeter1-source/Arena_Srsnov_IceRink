@@ -77,7 +77,7 @@ const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
 // clubId is the same Firestore clubs/{id} doc id this club's whole app
 // already uses — visible in the Firebase console under the `clubs`
 // collection (it's the document's own name, not a field inside it).
-const char* CLUB_ID = "YOUR_CLUB_ID";
+const char* CLUB_ID = "arena-srsnov";
 // From the Firebase console (Functions) or the `firebase deploy` output —
 // looks like https://REGION-PROJECT_ID.cloudfunctions.net/FUNCTION_NAME
 const char* GATE_STATUS_BASE_URL = "https://us-central1-arena-srsnov-reservation.cloudfunctions.net/gateStatus";
