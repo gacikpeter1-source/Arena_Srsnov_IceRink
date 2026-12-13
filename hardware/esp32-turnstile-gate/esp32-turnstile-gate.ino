@@ -406,6 +406,42 @@ bool httpsGetReturnsOneEthernet(const String& url) {
   return body == "1";
 }
 
+// SSLClient's own TLS handshake needs several KB of stack — more than
+// safely fits in the main Arduino loop() task once this sketch's own
+// other state (OLED, servo, GM65, WiFi) is also on that same stack.
+// Confirmed on real hardware: "Guru Meditation Error ... Stack canary
+// watchpoint triggered (loopTask)" at the exact moment of the first LAN
+// HTTPS request. Fix: run the whole SSLClient GET on its own dedicated
+// FreeRTOS task with a generously large stack, rather than trying to
+// tune loop()'s own stack size (which varies by ESP32 Arduino core
+// version) — loop() just blocks (via the small delay loop below) until
+// the task finishes, so nothing about the calling code's structure
+// needs to change.
+struct EthernetRequestParams {
+  String url;
+  bool result;
+  volatile bool done;
+};
+
+void ethernetRequestTask(void* pvParameters) {
+  EthernetRequestParams* params = (EthernetRequestParams*)pvParameters;
+  params->result = httpsGetReturnsOneEthernet(params->url);
+  params->done = true;
+  vTaskDelete(nullptr);
+}
+
+bool httpsGetReturnsOneEthernetOnOwnStack(const String& url) {
+  EthernetRequestParams params;
+  params.url = url;
+  params.result = false;
+  params.done = false;
+  xTaskCreate(ethernetRequestTask, "ethReq", 16384, &params, 1, nullptr);
+  while (!params.done) {
+    delay(10);
+  }
+  return params.result;
+}
+
 // Shared by both trigger paths below. Dispatches on usingEthernet. The
 // WiFi path keeps the original "don't verify the server certificate"
 // trade-off (setInsecure()) — the Ethernet path can't make that same
@@ -424,7 +460,7 @@ bool httpGetReturnsOne(const String& url) {
     // same "nothing extra to log for a normal reject" behavior the WiFi
     // path below already has; the caller (checkInScannedTicket) prints
     // its own "Scan rejected" message either way.
-    return httpsGetReturnsOneEthernet(url);
+    return httpsGetReturnsOneEthernetOnOwnStack(url);
   }
 
   if (WiFi.status() != WL_CONNECTED) {
