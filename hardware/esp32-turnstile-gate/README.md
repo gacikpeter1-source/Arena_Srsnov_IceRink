@@ -21,6 +21,18 @@ approved/rejected) — added specifically so the whole thing is debuggable
 once it's mounted at the real turnstile and running off a wall adapter,
 with no PC/Serial Monitor attached at all.
 
+**Network: WiFi or wired Ethernet (W5500), auto-selected — one firmware,
+no separate build for either.** WiFi in the rink hall can be unstable, so a
+W5500 Ethernet module was added; the firmware asks the chip itself whether
+a cable is actually plugged into a live switch/router
+(`Ethernet.linkStatus()` — no guessing) at boot and every few seconds
+while running, and uses whichever is actually available: LAN if a cable's
+in, WiFi if not — and it switches live in either direction if a cable gets
+plugged in or pulled out while the device is running, no reboot needed.
+`WIFI_SSID`/`WIFI_PASSWORD` still need to be filled in even on a
+permanently-wired install, purely as the fallback for if the cable ever
+gets unplugged.
+
 See CLAUDE.md's "Entrance QR-scan check-in" section for how the ticket
 QR codes themselves are generated and what they encode.
 
@@ -125,7 +137,40 @@ OLED VCC ───────────────────────�
 OLED GND ────────────────────────────────────────  same common ground as above
 ```
 
+### Adding the W5500 Lite Ethernet module
+
+```
+W5500 "V" (either power pin) ───────────────────► 3.3V (own regulator/buck
+                                                    converter — this module
+                                                    has NO onboard 5V
+                                                    regulator; feeding it 5V
+                                                    will damage the chip)
+W5500 "G" (any one ground pin) ─────────────────► same common ground as above
+W5500 "NC" ──────────────────────────────────────  leave unconnected
+
+ESP32 GPIO21 ────────────────────────────────────► W5500 "MO" (MOSI)
+ESP32 GPIO23 ────────────────────────────────────► W5500 "SCK" (SCLK)
+ESP32 GPIO22 ────────────────────────────────────► W5500 "CS"
+ESP32 GPIO4  ────────────────────────────────────► W5500 "RST"
+ESP32 GPIO34 ◄──────────────────────────────────  W5500 "MI" (MISO)
+```
+
+(`INT` on the module is unused by this firmware — link status is read over
+SPI via `Ethernet.linkStatus()` instead, so it doesn't need to be wired.)
+
 Key points:
+- **This "Lite" W5500 breakout has no onboard voltage regulator** — power
+  its "V" pin from 3.3V directly (e.g. one leg of an MP1584 buck converter
+  set to 3.3V), never 5V. Verify with a multimeter before powering on if
+  unsure (expect ~3.2-3.4V).
+- Only one of the module's repeated `G`/`V` pins needs to be connected —
+  they're the same internal nets duplicated for convenience, not separate
+  signals.
+- The RJ45 jack's own built-in magnetics/LEDs need no separate wiring —
+  that's exactly what makes this module simpler than a bare W5500 chip +
+  separate magjack.
+- These 6 ESP32 GPIOs were chosen specifically to avoid every pin already
+  used above (servo 13, LED 12, GM65 18/19, OLED 14/27/25/33/26).
 - **Never power the servo from the ESP32's own 3.3V/5V pin** — a servo
   moving under load can draw a current spike the ESP32 board's regulator
   isn't built for, which can brown out (reset) the whole board. Power the
@@ -189,11 +234,16 @@ Key points:
    "Adafruit SSD1306" instead (swap the `#include`, the `display` object's
    type to `Adafruit_SSD1306`, `SH110X_WHITE` back to `SSD1306_WHITE`, and
    `display.begin(0, true)` back to `display.begin(SSD1306_SWITCHCAPVCC)`).
-4. Open `esp32-turnstile-gate.ino`, fill in `WIFI_SSID`, `WIFI_PASSWORD`,
+4. Library Manager → install "Ethernet" (by Arduino) and "SSLClient" (by
+   OSSLibraries/govorox) — needed for the wired W5500 path. If you're not
+   wiring up Ethernet at all yet, these still need to be installed for the
+   sketch to compile (the `#include`s are unconditional), they just won't
+   do anything until a W5500 is actually connected.
+5. Open `esp32-turnstile-gate.ino`, fill in `WIFI_SSID`, `WIFI_PASSWORD`,
    `CLUB_ID`, and both base URLs (see "One-time server setup" above).
-5. Select your exact ESP32 board under Tools → Board, plug it in via USB,
+6. Select your exact ESP32 board under Tools → Board, plug it in via USB,
    select the right port, and Upload.
-6. Open the Serial Monitor (115200 baud) to watch it connect to WiFi and
+7. Open the Serial Monitor (115200 baud) to watch it pick LAN or WiFi and
    log each GM65 scan / fallback poll trigger — useful for testing before
    anything is physically mounted on the turnstile. A scan prints
    `"GM65 scanned: <the decoded URL>"` followed by either `"Trigger
@@ -202,6 +252,16 @@ Key points:
    (`"QR kod precitany"` → `"QR schvaleny"`/`"QR kod nie je platny"`) —
    once this all works once over USB, the OLED alone is enough to debug
    it later when running off a wall adapter with no PC attached at all.
+
+**Note on the SSLClient library specifically**: its exact API has shifted
+across versions (constructor signature, verification-mode setter name).
+This sketch was written against the common `SSLClient(Client&)` +
+`setVerificationMode(SSLClient::SSL_NONE)` shape, but it hasn't been
+compiled in this environment (no Arduino toolchain available here) — if
+the Arduino IDE reports a compile error on the `SSLClient`/`EthernetClient`
+lines specifically, that's almost certainly a version mismatch, not a
+wiring problem; paste the exact error back and it can be adjusted to match
+whatever version Library Manager installed.
 
 ## Testing without a real ticket in hand
 
@@ -219,8 +279,9 @@ server accepted or rejected it.
 
 ## What this prototype deliberately doesn't do yet
 
-- No certificate pinning (uses `setInsecure()` — fine for a bench test on
-  a trusted network, worth revisiting for a permanent installation).
+- No certificate pinning (uses `setInsecure()` on WiFi / SSLClient's
+  equivalent no-verify mode on Ethernet — fine for a bench test on a
+  trusted network, worth revisiting for a permanent installation).
 - No retry if a poll/scan's HTTPS response is lost after the server
   already committed its side (consumed the trigger, or marked a ticket
   checked in) — see the comments above `pollFallbackTrigger()`/

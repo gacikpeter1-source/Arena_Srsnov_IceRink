@@ -20,6 +20,17 @@
 // See README.md in this same folder for wiring (servo, LED, GM65, OLED)
 // and setup instructions.
 //
+// Network: WiFi OR wired Ethernet (W5500), auto-selected — no need to
+// flash a different build for either. At boot, and then re-checked every
+// LINK_CHECK_INTERVAL_MS while running, the firmware asks the W5500 chip
+// itself whether a LAN cable is actually plugged into a live
+// switch/router (Ethernet.linkStatus()) — no guessing, no timeout-based
+// heuristic. If a cable is present, it requests a DHCP lease and uses
+// that; if not (or the cable gets pulled later), it falls back to WiFi.
+// If a cable gets plugged in later while running on WiFi, it switches
+// over to it on the next periodic check. See tryStartEthernet()/
+// checkNetworkHealth() below.
+//
 // Required Arduino IDE libraries (Library Manager):
 //   - "ESP32Servo" by Kevin Harrington / John K. Bennett
 //   - "Adafruit SH110X" (pulls in "Adafruit GFX Library" as a dependency —
@@ -35,6 +46,14 @@
 //     SPI — confirmed working against this exact SH1106 display on a
 //     separate project; hardware SPI's own constructor is a plausible
 //     second thing to try if a future unit still stays black with this.
+//   - "Ethernet" by Arduino (the official library — supports W5100/W5200/
+//     W5500, not just the older W5100-only boards the name might suggest).
+//   - "SSLClient" by OSSLibraries/govorox — the Ethernet library's own
+//     EthernetClient has no TLS at all, and Cloud Functions only answer
+//     HTTPS, so this wraps it with the same "don't verify the server
+//     certificate" trade-off WiFiClientSecure.setInsecure() already makes
+//     below for the WiFi path (acceptable for a device on the club's own
+//     network calling one fixed, known cloudfunctions.net host).
 // Everything else (WiFi, HTTPClient, WiFiClientSecure, HardwareSerial, SPI)
 // ships with the "esp32" board package itself.
 
@@ -43,6 +62,8 @@
 #include <HTTPClient.h>
 #include <ESP32Servo.h>
 #include <SPI.h>
+#include <Ethernet.h>
+#include <SSLClient.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SH110X.h>
 
@@ -85,6 +106,21 @@ const int OLED_CS_PIN = 26;     // OLED CS (leave unconnected if your module has
 const int OLED_WIDTH = 128;
 const int OLED_HEIGHT = 64;
 
+// ---- Ethernet (W5500 Lite, SPI) — see README.md for the physical wiring.
+// Chosen to avoid every pin already used above (servo, LED, GM65, OLED).
+const int ETH_CS_PIN = 22;
+const int ETH_SCLK_PIN = 23;
+const int ETH_MISO_PIN = 34;
+const int ETH_MOSI_PIN = 21;
+const int ETH_RST_PIN = 4;
+// Locally-administered MAC address (the 0x02 high bit marks it as "not a
+// real manufacturer address", which is exactly what we want for a
+// made-up one) — fine as-is for a single device. If more than one of
+// these turnstile units ever goes on the SAME network, change the last
+// byte on each unit so they don't collide on the DHCP server/router.
+byte ethMac[] = {0x02, 0xA1, 0xB2, 0xC3, 0xD4, 0x01};
+const unsigned long LINK_CHECK_INTERVAL_MS = 5000;  // how often to notice a cable plugged/unplugged
+
 // ---- Behaviour ----
 const int CLOSED_ANGLE = 0;      // degrees — turnstile arm locked/blocking
 const int OPEN_ANGLE = 90;       // degrees — turnstile arm released
@@ -101,6 +137,9 @@ Adafruit_SH1106G display(OLED_WIDTH, OLED_HEIGHT, OLED_MOSI_PIN, OLED_SCLK_PIN, 
 
 String gm65Buffer = "";
 unsigned long lastPollMs = 0;
+unsigned long lastLinkCheckMs = 0;
+bool usingEthernet = false;      // true = currently talking over the W5500, false = WiFi
+bool ethernetHwReady = false;    // SPI.begin()+Ethernet.init() done — independent of link/DHCP
 
 // Every on-screen status is exactly two short lines — this is the one
 // place that ever writes to the OLED, so every message in the whole
@@ -137,6 +176,41 @@ void connectWifi() {
   showIdle();
 }
 
+// One-time reset + SPI/chip init for the W5500 — safe to call more than
+// once (guarded by ethernetHwReady), separate from tryStartEthernet()
+// below so the periodic re-check doesn't repeat the reset pulse/delay.
+void initEthernetHardware() {
+  if (ethernetHwReady) return;
+  pinMode(ETH_RST_PIN, OUTPUT);
+  digitalWrite(ETH_RST_PIN, LOW);
+  delay(50);
+  digitalWrite(ETH_RST_PIN, HIGH);
+  delay(200);
+  SPI.begin(ETH_SCLK_PIN, ETH_MISO_PIN, ETH_MOSI_PIN, ETH_CS_PIN);
+  Ethernet.init(ETH_CS_PIN);
+  ethernetHwReady = true;
+}
+
+// Asks the W5500 chip itself whether a cable is plugged into a live
+// switch/router (no guessing), and if so requests a DHCP lease. Returns
+// true only once we actually have a usable IP — safe to call repeatedly
+// (e.g. from the periodic health check) since it's a cheap no-op whenever
+// there's no cable.
+bool tryStartEthernet() {
+  initEthernetHardware();
+  if (Ethernet.linkStatus() == LinkOFF) {
+    return false;
+  }
+  Serial.println("LAN kabel zistovany, ziadam o DHCP adresu...");
+  if (Ethernet.begin(ethMac) == 0) {
+    Serial.println("LAN: DHCP zlyhalo");
+    return false;
+  }
+  Serial.print("LAN pripojene, IP: ");
+  Serial.println(Ethernet.localIP());
+  return true;
+}
+
 void setup() {
   Serial.begin(115200);
   gm65.begin(GM65_BAUD_RATE, SERIAL_8N1, GM65_RX_PIN, GM65_TX_PIN);
@@ -155,7 +229,16 @@ void setup() {
   turnstileServo.attach(SERVO_PIN);
   turnstileServo.write(CLOSED_ANGLE);
 
-  connectWifi();
+  showStatus("Hladam", "LAN kabel...");
+  if (tryStartEthernet()) {
+    usingEthernet = true;
+    showStatus("LAN pripojene", Ethernet.localIP().toString());
+    delay(1500);
+    showIdle();
+  } else {
+    usingEthernet = false;
+    connectWifi();
+  }
 }
 
 void openGateOnce() {
@@ -188,9 +271,35 @@ String urlEncode(const String& value) {
   return encoded;
 }
 
-// Shared by both trigger paths below — same WiFiClientSecure.setInsecure()
-// trade-off as the original prototype (see its own comment further down).
+// Shared by both trigger paths below. Dispatches on usingEthernet — same
+// "don't verify the server certificate" trade-off either way (setInsecure()
+// for WiFi, SSLClient's equivalent no-verify mode for Ethernet), fine for a
+// device on the club's own network calling one fixed, known
+// cloudfunctions.net host.
 bool httpGetReturnsOne(const String& url) {
+  if (usingEthernet) {
+    if (Ethernet.linkStatus() == LinkOFF) {
+      Serial.println("LAN kabel odpojeny, request preskoceny");
+      return false;
+    }
+    EthernetClient rawClient;
+    SSLClient client(rawClient);
+    client.setVerificationMode(SSLClient::SSL_NONE);
+    HTTPClient http;
+    http.begin(client, url);
+    int code = http.GET();
+    bool result = false;
+    if (code == 200) {
+      String body = http.getString();
+      body.trim();
+      result = (body == "1");
+    } else {
+      Serial.println("Request failed (LAN), HTTP code: " + String(code));
+    }
+    http.end();
+    return result;
+  }
+
   if (WiFi.status() != WL_CONNECTED) {
     connectWifi();
     return false;
@@ -206,10 +315,37 @@ bool httpGetReturnsOne(const String& url) {
     body.trim();
     result = (body == "1");
   } else {
-    Serial.println("Request failed, HTTP code: " + String(code));
+    Serial.println("Request failed (WiFi), HTTP code: " + String(code));
   }
   http.end();
   return result;
+}
+
+// Re-checked periodically (not every loop() iteration — linkStatus() does
+// a real SPI transaction) so a cable being pulled or plugged back in is
+// noticed without needing a reboot either way.
+void checkNetworkHealth() {
+  unsigned long now = millis();
+  if (now - lastLinkCheckMs < LINK_CHECK_INTERVAL_MS) return;
+  lastLinkCheckMs = now;
+
+  if (usingEthernet) {
+    if (Ethernet.linkStatus() == LinkOFF) {
+      Serial.println("LAN kabel odpojeny, prepinam na WiFi");
+      usingEthernet = false;
+      connectWifi();
+    }
+    return;
+  }
+
+  // Currently on WiFi — if a cable gets plugged in later, switch to LAN.
+  if (tryStartEthernet()) {
+    usingEthernet = true;
+    Serial.println("LAN kabel zistovany, prepinam z WiFi na LAN");
+    showStatus("Prepnute na LAN", Ethernet.localIP().toString());
+    delay(1500);
+    showIdle();
+  }
 }
 
 // PRIMARY path: forwards whatever the GM65 just decoded to gateScanCheckIn,
@@ -279,4 +415,5 @@ void pollFallbackTrigger() {
 void loop() {
   pollGm65();
   pollFallbackTrigger();
+  checkNetworkHealth();
 }
