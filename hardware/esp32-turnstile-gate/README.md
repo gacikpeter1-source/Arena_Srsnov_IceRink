@@ -33,9 +33,11 @@ plugged in or pulled out while the device is running, no reboot needed.
 permanently-wired install, purely as the fallback for if the cable ever
 gets unplugged.
 
-**The Ethernet/HTTPS path needs one extra one-time setup step — see
-"Generating trust_anchors.h" below** before it will even compile. Unlike
-WiFi's `WiFiClientSecure.setInsecure()`, the "SSLClient" library used for
+**The Ethernet/HTTPS path needs one extra setup step beyond the libraries
+themselves — see "`trust_anchors.h`" below** (already done for this
+deployment; the generated file is committed in this folder, it just
+needs adding to your local Arduino sketch). Unlike WiFi's
+`WiFiClientSecure.setInsecure()`, the "SSLClient" library used for
 HTTPS over the W5500 has **no** "skip certificate verification" switch at
 all — it always validates the server's certificate against a small
 trust-anchor file generated once, specifically for this app's Cloud
@@ -168,7 +170,7 @@ SPI via `Ethernet.linkStatus()` instead, so it doesn't need to be wired.
 ESP32 GPIO35 is also left genuinely unconnected — not to the module at
 all — specifically so the SSLClient library can use it as a floating
 noise source for its random number generator; see `ETH_RAND_PIN` in the
-`.ino` file and "Generating trust_anchors.h" further below.)
+`.ino` file — see "`trust_anchors.h`" further below.)
 
 Key points:
 - **This "Lite" W5500 breakout has no onboard voltage regulator** — power
@@ -252,8 +254,8 @@ Key points:
    sketch to compile (the `#include`s are unconditional), they just won't
    do anything until a W5500 is actually connected. You also need a
    `trust_anchors.h` file in the sketch folder before this will compile
-   at all — see "Generating trust_anchors.h" below; this is a one-time
-   step, not something to redo per device.
+   at all — see "`trust_anchors.h`" below (already generated and
+   committed in this folder, just needs adding to the sketch).
 5. Open `esp32-turnstile-gate.ino`, fill in `WIFI_SSID`, `WIFI_PASSWORD`,
    `CLUB_ID`, and both base URLs (see "One-time server setup" above).
 6. Select your exact ESP32 board under Tools → Board, plug it in via USB,
@@ -268,7 +270,7 @@ Key points:
    once this all works once over USB, the OLED alone is enough to debug
    it later when running off a wall adapter with no PC attached at all.
 
-## Generating `trust_anchors.h` (required once, before the sketch compiles)
+## `trust_anchors.h` (required for the sketch to compile)
 
 The Ethernet/HTTPS path uses the "SSLClient" library (by OPEnSLab-OSU) to
 add TLS on top of the W5500's plain `EthernetClient` — Cloud Functions
@@ -279,13 +281,28 @@ simply refuses the connection unless you've given it a matching
 trust-anchor (the certificate authority that signed the server's
 certificate) ahead of time, baked into a small generated header file.
 
+**Already generated and committed in this folder** — `trust_anchors.h`
+is pinned to `GlobalSign Root CA` for
+`us-central1-arena-srsnov-reservation.cloudfunctions.net` (this is a real
+root certificate authority, not a leaf cert for this one specific
+hostname, so it won't need regenerating for years). To use it: in Arduino
+IDE, with `esp32-turnstile-gate.ino` open, use **Sketch → Add File...** →
+select this folder's `trust_anchors.h` so it appears as a second tab next
+to the main sketch — the `#include "trust_anchors.h"` near the top of the
+`.ino` will then resolve. (If you cloned/downloaded only the `.ino` file
+by itself rather than this whole folder, grab `trust_anchors.h` from the
+same place in the repository.)
+
+**Only regenerate this if a future deployment points at a different
+Firebase project** (a different customer's own `cloudfunctions.net` host,
+per CLAUDE.md's multi-tenant section) — that deployment needs its own
+trust anchor, generated against its own host:
+
 1. Open **https://openslab-osu.github.io/bearssl-certificate-utility/**
    in a browser — the library's own web tool for this, no Python/openssl
    command-line needed.
-2. Enter this app's Cloud Functions host (same one already in
-   `GATE_STATUS_BASE_URL`/`GATE_SCAN_CHECKIN_BASE_URL`, just the hostname,
-   no `https://` and no path):
-   `us-central1-arena-srsnov-reservation.cloudfunctions.net`
+2. Enter that deployment's own Cloud Functions host (just the hostname,
+   no `https://` and no path).
 3. If the tool shows you the certificate chain and lets you pick which
    one to pin, **pick the top-most/root certificate authority, not the
    leaf certificate for this one specific hostname** — a root CA changes
@@ -293,19 +310,8 @@ certificate) ahead of time, baked into a small generated header file.
    host can rotate every few months, which would otherwise mean the
    turnstile silently stops accepting the LAN path again whenever Google
    rotates it, until this file is regenerated.
-4. Download the resulting file and name it exactly `trust_anchors.h`.
-5. In Arduino IDE, with `esp32-turnstile-gate.ino` open: **Sketch → Add
-   File...** → select `trust_anchors.h`. It should now appear as a second
-   tab next to the main sketch tab, and the `#include "trust_anchors.h"`
-   near the top of the `.ino` will resolve.
-
-This is a one-time step for this one deployment (one club, one Cloud
-Functions host) — it doesn't need repeating per individual ESP32 unit, and
-it's independent of the breadboard-vs-final-PCB question. If a future
-deployment ever points at a different Firebase project (a different
-customer's own `cloudfunctions.net` host, per CLAUDE.md's multi-tenant
-section), that deployment needs its own `trust_anchors.h` generated
-against its own host.
+4. Download the resulting file, name it exactly `trust_anchors.h`, and
+   replace this folder's copy with it.
 
 **If the Arduino IDE still reports a compile error inside `SSLClient.h`
 itself** (not inside this `.ino` file) — this sketch's exact constructor
@@ -334,7 +340,7 @@ server accepted or rejected it.
   for a bench test on a trusted network, worth revisiting for a permanent
   installation). The Ethernet path is the opposite: it's pinned to
   whichever root CA `trust_anchors.h` was generated against (see
-  "Generating trust_anchors.h" above) — nothing to revisit there, but
+  "`trust_anchors.h`" above) — nothing to revisit there, but
   worth remembering if that root CA is ever retired, which would need a
   freshly-generated `trust_anchors.h`.
 - No retry if a poll/scan's HTTPS response is lost after the server
