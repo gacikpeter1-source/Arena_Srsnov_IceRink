@@ -155,6 +155,10 @@ int consecutiveLinkOffReadings = 0;
 // full WiFi reconnect — require this many consecutive LINK_CHECK_INTERVAL_MS-
 // apart LinkOFF readings (~10s total) before actually falling back.
 const int LINK_OFF_CONFIRM_READINGS = 2;
+// How long setup() waits for the W5500's physical link to finish
+// auto-negotiating before giving up and falling back to WiFi — see
+// tryStartEthernet()'s own comment on why only the boot path needs this.
+const unsigned long BOOT_LINK_WAIT_MS = 3000;
 
 // Every on-screen status is exactly two short lines — this is the one
 // place that ever writes to the OLED, so every message in the whole
@@ -211,8 +215,21 @@ void initEthernetHardware() {
 // true only once we actually have a usable IP — safe to call repeatedly
 // (e.g. from the periodic health check) since it's a cheap no-op whenever
 // there's no cable.
-bool tryStartEthernet() {
+// waitForLink: only passed true at boot (see setup() below) — a freshly
+// reset W5500/freshly plugged cable can take a second or two to finish
+// auto-negotiating its physical link, so checking exactly once
+// immediately at power-on can wrongly read LinkOFF on a cable that's
+// actually fine. The periodic re-check from checkNetworkHealth() doesn't
+// need this (link state has long since settled by then), so it keeps
+// calling this with the default false — no extra blocking on every 5s tick.
+bool tryStartEthernet(bool waitForLink = false) {
   initEthernetHardware();
+  if (waitForLink) {
+    unsigned long waitStart = millis();
+    while (millis() - waitStart < BOOT_LINK_WAIT_MS && Ethernet.linkStatus() == LinkOFF) {
+      delay(100);
+    }
+  }
   if (Ethernet.linkStatus() == LinkOFF) {
     return false;
   }
@@ -245,7 +262,7 @@ void setup() {
   turnstileServo.write(CLOSED_ANGLE);
 
   showStatus("Hladam", "LAN kabel...");
-  if (tryStartEthernet()) {
+  if (tryStartEthernet(true)) {
     usingEthernet = true;
     showStatus("LAN pripojene", Ethernet.localIP().toString());
     delay(1500);
