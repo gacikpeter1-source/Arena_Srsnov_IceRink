@@ -5655,6 +5655,69 @@ boundary.
 plain frontend redeploy alone won't apply it, and uploads would otherwise
 fail against Storage's default (deny-all) rules.
 
+## Fixed: any paid kiosk purchase opened the entrance gate, not just an admission ticket
+
+Caught live during hardware bring-up of the ESP32 turnstile: scanning a
+real, paid, unused `KioskOrder` QR for a cup of tea (1 €) opened the gate
+exactly like a real ice-skating admission ticket would.
+`gateScanCheckIn`'s kiosk branch (`functions/src/gate.ts`) only ever
+checked "does this order exist, is it paid, is it unused" — never *what*
+was actually purchased. Since `KioskProduct` is one shared catalog
+covering both real admission items ("Verejné korčuľovanie", "Kurz
+korčuľovania") and plain merchandise/concessions ("Čaj", "Šiltovka",
+"Puk HK Sršne"), any paid order's receipt QR opened the physical door
+regardless of what was in the cart. The exact same gap existed a second
+time in the independent `CreditVoucher` system (loyalty credit-draw/
+card-voucher purchases, see the Loyalty program section — Fáza 3C/3B —
+which draws from this same `KioskProduct.variants` catalog): a voucher
+drawn for a cap was just as valid at the gate as one drawn for ice time.
+
+**`KioskProduct.grantsEntry?: boolean`** (`src/types/index.ts`) is the
+new owner-set flag — a checkbox on `AdminKioskPage.tsx`'s add/edit form
+("Táto položka oprávňuje na vstup na ľadovú plochu"), with a small
+"Vstup" badge on any product row that has it on. Missing/false is the
+safe default: **every existing product, including the real admission
+ones, reads as "does not grant entry" until an owner explicitly checks
+the box** — deliberately fail-closed rather than fail-open, the opposite
+of this app's usual "don't break already-live behavior" default, because
+here the safe failure mode is "a real ticket-holder's scan is briefly
+denied and gets noticed immediately" rather than "a tea unlocks the
+door silently." **Every deployment upgrading to this version needs the
+owner to open "Kiosk — položky a ceny" once and turn this on for
+whichever products are real admission tickets** — until that happens,
+nothing opens the gate via kiosk/credit-voucher purchases at all.
+
+The flag is snapshotted onto the actual ticket/order docs at
+purchase time rather than re-derived later, same "purchase-time
+snapshot" convention this app already uses for `productName`/
+`unitPrice` everywhere else:
+- **`KioskOrderLine.grantsEntry`** — snapshotted client-side when
+  `KioskPage.tsx`'s `addToCart` builds the cart line, from the already-
+  fetched `KioskProduct.grantsEntry`. Same trust level this order's
+  other client-asserted fields (`unitPrice`, `productName`) already
+  have — `kioskOrders`' `allow create: if true` rule never validated
+  those either, so this isn't a new weaker link.
+- **`CreditVoucher.grantsEntry`** — snapshotted **server-side**, a
+  strictly stronger guarantee than the kiosk order path above:
+  `findKioskVariant` (`functions/src/loyalty.ts`) now also returns the
+  live `KioskProduct.grantsEntry` it reads while resolving a variant,
+  threaded through `createVoucherDocsInTx` (the credit-draw path) and
+  through the `voucherOrders` handoff doc + `fulfillVoucherOrder` (the
+  card-payment path, both signed-in and guest checkout) — a card-paid
+  voucher's `grantsEntry` is never trusted from anything client-supplied
+  at all.
+
+**Enforcement, in both the automated and human-supervised paths**:
+`gateScanCheckIn`'s kiosk branch now also requires
+`order.lines.some(l => l.grantsEntry === true)`, and its credit-voucher
+branch requires `voucher.grantsEntry === true`, denying (`"0"`)
+otherwise — same transactional checks, just one more condition.
+`QrScanPage.tsx` (the staff phone-camera fallback) mirrors both checks:
+a kiosk order with no entry-granting line, or a voucher with
+`grantsEntry` unset/false, shows a plain warning
+(`qrScan.noEntryProduct`) in place of the "Mark present" button instead
+of letting staff check it in for rink entry.
+
 ## Header dropdown reorganized into 3 collapsible sections
 
 `HeaderMenu.tsx`'s dropdown had grown into one long flat list of 15+ nav

@@ -203,7 +203,8 @@ export default function KioskPage() {
           variantId: detailVariant.id,
           variantName: detailVariant.name,
           unitPrice: detailVariant.price,
-          qty: detailQty
+          qty: detailQty,
+          grantsEntry: detailProduct.grantsEntry ?? false
         }
       ]
     })
@@ -237,7 +238,8 @@ export default function KioskPage() {
         variantId: line.variantId,
         variantName: line.variantName,
         unitPrice: line.unitPrice,
-        qty: line.qty
+        qty: line.qty,
+        grantsEntry: line.grantsEntry ?? false
       }))
     })
 

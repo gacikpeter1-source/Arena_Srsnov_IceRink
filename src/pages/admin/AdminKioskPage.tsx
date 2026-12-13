@@ -83,6 +83,10 @@ export default function AdminKioskPage() {
   const [loading, setLoading] = useState(true)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [name, setName] = useState('')
+  // See KioskProduct.grantsEntry's own doc comment — defaults to false
+  // (safe default) for a brand-new product; handleEdit reads the real
+  // value for an existing one.
+  const [grantsEntry, setGrantsEntry] = useState(false)
   const [variantRows, setVariantRows] = useState<VariantRow[]>([{ ...EMPTY_VARIANT_ROW }])
   // Product photo — a newly-picked file waits here until submit (uploaded
   // then, not immediately), `existingImageUrl` is what the product being
@@ -127,6 +131,7 @@ export default function AdminKioskPage() {
   const resetForm = () => {
     setEditingId(null)
     setName('')
+    setGrantsEntry(false)
     setVariantRows([{ ...EMPTY_VARIANT_ROW }])
     setImageFile(null)
     setExistingImageUrl(null)
@@ -141,6 +146,7 @@ export default function AdminKioskPage() {
   const handleEdit = (product: KioskProduct & { id: string }) => {
     setEditingId(product.id)
     setName(product.name)
+    setGrantsEntry(product.grantsEntry ?? false)
     setVariantRows(
       product.variants.map((v) => ({
         id: v.id,
@@ -214,6 +220,7 @@ export default function AdminKioskPage() {
         await updateKioskProduct(editingId, {
           name: name.trim(),
           ...(imageUrl !== undefined ? { imageUrl } : {}),
+          grantsEntry,
           variants: parsedVariants as KioskVariant[],
           active: existing?.active ?? true,
           sortOrder: existing?.sortOrder ?? products.length
@@ -223,6 +230,7 @@ export default function AdminKioskPage() {
           clubId: club.id,
           name: name.trim(),
           ...(imageUrl ? { imageUrl } : {}),
+          grantsEntry,
           variants: parsedVariants,
           active: true,
           sortOrder: products.length,
@@ -303,7 +311,14 @@ export default function AdminKioskPage() {
                   </div>
                 )}
                 <div className="flex-1 min-w-0 space-y-2">
-                  <p className="text-white font-semibold text-base">{product.name}</p>
+                  <p className="text-white font-semibold text-base flex items-center gap-2 flex-wrap">
+                    {product.name}
+                    {product.grantsEntry && (
+                      <span className="text-xs font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-status-success/15 text-status-success">
+                        {t('kiosk.grantsEntryBadge')}
+                      </span>
+                    )}
+                  </p>
                   <div className="flex flex-wrap gap-2">
                     {product.variants.map((v) => (
                       <span
@@ -379,6 +394,20 @@ export default function AdminKioskPage() {
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t('kiosk.productNamePlaceholder')}
               />
+            </div>
+
+            <div className="rounded-lg border border-status-warning/40 bg-status-warning/5 px-3 py-2.5 flex items-start gap-2.5">
+              <input
+                id="kioskGrantsEntry"
+                type="checkbox"
+                checked={grantsEntry}
+                onChange={(e) => setGrantsEntry(e.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0"
+              />
+              <label htmlFor="kioskGrantsEntry" className="text-sm">
+                <span className="text-white font-medium block">{t('kiosk.grantsEntryLabel')}</span>
+                <span className="text-text-muted text-xs">{t('kiosk.grantsEntryHint')}</span>
+              </label>
             </div>
 
             <div className="space-y-1.5">

@@ -23,6 +23,11 @@ export interface KioskProductFields {
   // or explicitly `null` to clear an existing one — updateKioskProduct
   // tells these apart (see its own comment).
   imageUrl?: string | null
+  // See KioskProduct.grantsEntry's own doc comment — whether this product
+  // opens the entrance gate. Always written explicitly (never omitted),
+  // unlike imageUrl's three-state semantics, since this is a plain toggle
+  // with no "leave untouched" case.
+  grantsEntry: boolean
   variants: KioskVariantInput[]
   active: boolean
   sortOrder: number
@@ -70,6 +75,7 @@ export async function createKioskProduct(
     clubId: input.clubId,
     name: input.name,
     ...(input.imageUrl ? { imageUrl: input.imageUrl } : {}),
+    grantsEntry: input.grantsEntry,
     variants: withVariantIds(input.variants),
     active: input.active,
     sortOrder: input.sortOrder,
@@ -95,6 +101,7 @@ export async function updateKioskProduct(
     // clear it (deleteField()) — AdminKioskPage.tsx only ever sends one of
     // the latter two when the image actually changed in this edit.
     imageUrl?: string | null
+    grantsEntry: boolean
     variants: (KioskVariant | KioskVariantInput)[]
     active: boolean
     sortOrder: number
@@ -106,6 +113,7 @@ export async function updateKioskProduct(
   await updateDoc(doc(db, 'kioskProducts', id), {
     name: fields.name,
     ...(fields.imageUrl !== undefined ? { imageUrl: fields.imageUrl === null ? deleteField() : fields.imageUrl } : {}),
+    grantsEntry: fields.grantsEntry,
     variants,
     active: fields.active,
     sortOrder: fields.sortOrder

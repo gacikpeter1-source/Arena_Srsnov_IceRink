@@ -536,6 +536,23 @@ export interface KioskProduct {
   // URL, set via AdminKioskPage.tsx's image upload. Unset means "no photo
   // yet", not a broken link — every display site falls back to the icon.
   imageUrl?: string
+  // Whether buying ANY variant of this product entitles the customer to
+  // physical entry through the ESP32 turnstile gate (gateScanCheckIn,
+  // functions/src/gate.ts) — e.g. "Verejné korčuľovanie"/"Kurz
+  // korčuľovania" should be true, while merchandise/concessions ("Čaj",
+  // "Šiltovka", "Puk") must stay false. Missing/false is the safe default
+  // (a product predating this field, or one an owner hasn't explicitly
+  // marked, never opens the gate) — found necessary when a real test scan
+  // of a plain kiosk purchase (a cup of tea) opened the gate exactly like
+  // a real admission ticket would, since nothing anywhere previously
+  // distinguished "this purchase includes entry" from "this purchase is
+  // just a product". Snapshotted onto both KioskOrderLine (at cart-build
+  // time, client-side, same trust level as every other order-line field
+  // already is — see createKioskOrder) and CreditVoucher (server-side, at
+  // voucher-creation time — see findKioskVariant/createVoucherDocsInTx in
+  // functions/src/loyalty.ts) so the gate never has to re-derive it from
+  // a possibly-since-changed catalog.
+  grantsEntry?: boolean
   variants: KioskVariant[]
   active: boolean
   sortOrder: number
@@ -551,6 +568,10 @@ export interface KioskOrderLine {
   variantName: string
   unitPrice: number
   qty: number
+  // Snapshotted from KioskProduct.grantsEntry when the line is added to
+  // the cart (KioskPage.tsx) — see that field's own doc comment. Missing
+  // (an order predating this field) reads as false, same safe default.
+  grantsEntry?: boolean
 }
 
 // One kiosk purchase, possibly covering several different products/
@@ -744,6 +765,11 @@ export interface CreditVoucher {
   kioskVariantId: string
   productName: string
   variantName: string
+  // Snapshotted server-side from KioskProduct.grantsEntry at the moment
+  // this voucher is created (findKioskVariant, functions/src/loyalty.ts)
+  // — see that field's own doc comment. Missing (a voucher predating this
+  // field) reads as false, same safe default.
+  grantsEntry?: boolean
   token: string
   status: 'active' | 'used' | 'expired'
   // How this specific ticket was actually paid for — Fáza 3C only ever

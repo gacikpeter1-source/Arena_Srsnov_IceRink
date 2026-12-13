@@ -393,7 +393,12 @@ export default function QrScanPage() {
                     {t('qrScan.alreadyScannedWarning', { time: formatCheckedInAt(result.wasAlreadyCheckedInAt) })}
                   </p>
                 )}
-                {result.order.status === 'paid' && (
+                {result.order.status === 'paid' && !result.order.lines.some((l) => l.grantsEntry === true) && (
+                  <p className="text-status-danger text-sm font-semibold bg-status-danger/10 border border-status-danger/30 rounded-md px-3 py-2">
+                    {t('qrScan.noEntryProduct')}
+                  </p>
+                )}
+                {result.order.status === 'paid' && result.order.lines.some((l) => l.grantsEntry === true) && (
                   <Button
                     onClick={handleMarkKioskPresent}
                     disabled={busyId === result.order.id || !!result.order.checkedInAt}
@@ -425,7 +430,12 @@ export default function QrScanPage() {
                         {t('qrScan.alreadyScannedWarning', { time: formatCheckedInAt(result.wasAlreadyCheckedInAt) })}
                       </p>
                     )}
-                    {result.voucher.status === 'active' && !isVoucherExpired && (
+                    {result.voucher.status === 'active' && !isVoucherExpired && result.voucher.grantsEntry !== true && (
+                      <p className="text-status-danger text-sm font-semibold bg-status-danger/10 border border-status-danger/30 rounded-md px-3 py-2">
+                        {t('qrScan.noEntryProduct')}
+                      </p>
+                    )}
+                    {result.voucher.status === 'active' && !isVoucherExpired && result.voucher.grantsEntry === true && (
                       <Button
                         onClick={handleMarkVoucherUsed}
                         disabled={busyId === result.voucher.id}

@@ -123,10 +123,15 @@ export const gateScanCheckIn = onRequest(async (req, res) => {
       shouldOpenVoucher = await db.runTransaction(async (tx) => {
         const snap = await tx.get(voucherRef);
         if (!snap.exists) return false;
-        const voucher = snap.data() as { clubId?: string; token?: string; status?: string; expiresAt?: Timestamp };
+        const voucher = snap.data() as { clubId?: string; token?: string; status?: string; expiresAt?: Timestamp; grantsEntry?: boolean };
         if (voucher.clubId !== clubId || voucher.token !== token) return false;
         if (voucher.status !== "active") return false;
         if (voucher.expiresAt && voucher.expiresAt.toMillis() <= Date.now()) return false;
+        // See KioskProduct.grantsEntry's own doc comment (src/types/
+        // index.ts) — a voucher for a non-admission product (a tea, a
+        // cap, ...) must never open the gate just because it's a real,
+        // paid, unused ticket for SOMETHING.
+        if (voucher.grantsEntry !== true) return false;
         tx.update(voucherRef, { status: "used", checkedInAt: Timestamp.now(), checkedInBy: "gate-scanner" });
         return true;
       });
@@ -147,10 +152,22 @@ export const gateScanCheckIn = onRequest(async (req, res) => {
       shouldOpenKiosk = await db.runTransaction(async (tx) => {
         const snap = await tx.get(orderRef);
         if (!snap.exists) return false;
-        const order = snap.data() as { clubId?: string; cancellationToken?: string; status?: string; checkedInAt?: Timestamp };
+        const order = snap.data() as {
+          clubId?: string;
+          cancellationToken?: string;
+          status?: string;
+          checkedInAt?: Timestamp;
+          lines?: { grantsEntry?: boolean }[];
+        };
         if (order.clubId !== clubId || order.cancellationToken !== token) return false;
         if (order.status !== "paid") return false;
         if (order.checkedInAt) return false;
+        // See KioskProduct.grantsEntry's own doc comment (src/types/
+        // index.ts) — an order covering only merchandise/concessions (a
+        // tea, a cap, ...) must never open the gate just because it's a
+        // real, paid, unused order for SOMETHING. At least one line in the
+        // order must be for an admission-granting product.
+        if (!order.lines?.some((l) => l.grantsEntry === true)) return false;
         tx.update(orderRef, { checkedInAt: Timestamp.now(), checkedInBy: "gate-scanner" });
         return true;
       });

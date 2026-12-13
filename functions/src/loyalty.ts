@@ -171,6 +171,10 @@ export function createVoucherDocsInTx(
     freeTicketCount: number;
     paymentMethod: "credit" | "card";
     expiresAt: FirebaseFirestore.Timestamp;
+    // See KioskProduct.grantsEntry's own doc comment — snapshotted here
+    // (not re-derived by gateScanCheckIn later) same as every other
+    // purchase-time field on this doc already is.
+    grantsEntry: boolean;
     // Only ever set for the card path (fulfillVoucherOrder, below) — see
     // CreditVoucher.voucherOrderId's own doc comment for why.
     voucherOrderId?: string;
@@ -184,6 +188,7 @@ export function createVoucherDocsInTx(
       kioskVariantId: params.kioskVariantId,
       productName: params.productName,
       variantName: params.variantName,
+      grantsEntry: params.grantsEntry,
       token: tokens[i],
       status: "active",
       paymentMethod: params.paymentMethod,
@@ -302,11 +307,12 @@ async function findKioskVariant(
   db: FirebaseFirestore.Firestore,
   clubId: string,
   kioskVariantId: string
-): Promise<{ productName: string; variantName: string; price: number; loyaltyPointsEarned?: number }> {
+): Promise<{ productName: string; variantName: string; price: number; loyaltyPointsEarned?: number; grantsEntry: boolean }> {
   const snap = await db.collection("kioskProducts").where("clubId", "==", clubId).get();
   for (const doc of snap.docs) {
     const product = doc.data() as {
       name?: string;
+      grantsEntry?: boolean;
       variants?: { id: string; name: string; price: number; loyaltyPointsEarned?: number }[];
     };
     const variant = product.variants?.find((v) => v.id === kioskVariantId);
@@ -315,6 +321,12 @@ async function findKioskVariant(
         productName: product.name ?? "",
         variantName: variant.name,
         price: variant.price,
+        // See KioskProduct.grantsEntry's own doc comment (src/types/
+        // index.ts) — read here, server-side, straight from the live
+        // catalog, so every CreditVoucher this produces carries an
+        // authoritative (not client-asserted) answer to "does this
+        // ticket open the gate".
+        grantsEntry: product.grantsEntry === true,
         ...(variant.loyaltyPointsEarned ? { loyaltyPointsEarned: variant.loyaltyPointsEarned } : {})
       };
     }
@@ -733,7 +745,7 @@ async function performCreditVoucherDraw(
     throw new HttpsError("permission-denied", "Club mismatch.");
   }
 
-  const { productName, variantName, price, loyaltyPointsEarned } = await findKioskVariant(db, clubId, kioskVariantId);
+  const { productName, variantName, price, loyaltyPointsEarned, grantsEntry } = await findKioskVariant(db, clubId, kioskVariantId);
   const loyaltyConfig = await fetchArenaLoyaltyConfig(db, clubId);
   const pointsAvailable = customer.loyaltyPoints?.arena ?? 0;
   const redemption = computeRedemption(loyaltyConfig, quantity, price, redemptionMode, redeemUnits, tierPercent, pointsAvailable);
@@ -776,7 +788,8 @@ async function performCreditVoucherDraw(
       unitPrice: price,
       freeTicketCount: redemption.freeTicketCount,
       paymentMethod: "credit",
-      expiresAt
+      expiresAt,
+      grantsEntry
     });
     tx.create(db.collection("loyaltyTransactions").doc(), {
       clubId,
@@ -974,7 +987,7 @@ export const createVoucherCheckoutSession = onCall({ secrets: [stripeSecretKey] 
     throw new HttpsError("failed-precondition", "Payments are not enabled for this club.");
   }
 
-  const { productName, variantName, price, loyaltyPointsEarned } = await findKioskVariant(db, clubId, kioskVariantId);
+  const { productName, variantName, price, loyaltyPointsEarned, grantsEntry } = await findKioskVariant(db, clubId, kioskVariantId);
   const pointsAvailable = customer.loyaltyPoints?.arena ?? 0;
   const redemption = computeRedemption(club.loyalty?.arena, quantity, price, redemptionMode, redeemUnits, tierPercent, pointsAvailable);
   if (redemption.totalAmount <= 0) {
@@ -1002,6 +1015,7 @@ export const createVoucherCheckoutSession = onCall({ secrets: [stripeSecretKey] 
     // unitPrice, ...) — fulfillVoucherOrder reads it back from here
     // rather than re-querying the kiosk catalog once payment succeeds.
     ...(loyaltyPointsEarned ? { loyaltyPointsEarned } : {}),
+    grantsEntry,
     totalAmount: redemption.totalAmount,
     status: "pending",
     createdAt: Timestamp.now()
@@ -1101,7 +1115,7 @@ export const createGuestVoucherCheckoutSession = onCall({ secrets: [stripeSecret
     throw new HttpsError("failed-precondition", "Payments are not enabled for this club.");
   }
 
-  const { productName, variantName, price } = await findKioskVariant(db, clubId, kioskVariantId);
+  const { productName, variantName, price, grantsEntry } = await findKioskVariant(db, clubId, kioskVariantId);
   const totalAmount = Math.round(price * quantity * 100) / 100;
 
   const orderRef = db.collection("voucherOrders").doc();
@@ -1114,6 +1128,7 @@ export const createGuestVoucherCheckoutSession = onCall({ secrets: [stripeSecret
     variantName,
     quantity,
     unitPrice: price,
+    grantsEntry,
     totalAmount,
     status: "pending",
     createdAt: Timestamp.now()
@@ -1181,6 +1196,12 @@ export async function fulfillVoucherOrder(
     pointsRedeemed?: number;
     discountPercent?: number;
     loyaltyPointsEarned?: number;
+    // See KioskProduct.grantsEntry's own doc comment — snapshotted onto
+    // the voucherOrders doc at checkout-creation time (both
+    // createVoucherCheckoutSession and createGuestVoucherCheckoutSession
+    // above); missing (an order predating this field) reads as false,
+    // same safe default createVoucherDocsInTx's own param already takes.
+    grantsEntry?: boolean;
     totalAmount: number;
   },
   paymentIntentId: string | null
@@ -1261,6 +1282,7 @@ export async function fulfillVoucherOrder(
     freeTicketCount: order.freeTicketCount ?? 0,
     paymentMethod: "card",
     expiresAt,
+    grantsEntry: order.grantsEntry === true,
     voucherOrderId: order.id
   });
 

@@ -881,6 +881,7 @@ export const stripeWebhook = onRequest({ secrets: [stripeSecretKey, stripeWebhoo
       pointsRedeemed?: number;
       discountPercent?: number;
       loyaltyPointsEarned?: number;
+      grantsEntry?: boolean;
       totalAmount: number;
     }
 
