@@ -280,6 +280,109 @@ String urlEncode(const String& value) {
   return encoded;
 }
 
+// Splits an https:// URL into its host and path+query, for the raw-socket
+// GET below — SSLClient (and the plain Arduino "Ethernet" library's
+// EthernetClient underneath it) doesn't extend ESP32 core 3.x's own
+// NetworkClient base class, which HTTPClient::begin() now requires; there
+// is no version of either library that fixes this, since the mismatch is
+// on the ESP32 core side. So the Ethernet path talks HTTP directly instead
+// of going through HTTPClient at all (the WiFi path below is unaffected —
+// WiFiClientSecure already extends NetworkClient on this core).
+bool splitHttpsUrl(const String& url, String& host, String& path) {
+  int schemeEnd = url.indexOf("://");
+  if (schemeEnd < 0) return false;
+  int hostStart = schemeEnd + 3;
+  int pathStart = url.indexOf('/', hostStart);
+  if (pathStart < 0) {
+    host = url.substring(hostStart);
+    path = "/";
+  } else {
+    host = url.substring(hostStart, pathStart);
+    path = url.substring(pathStart);
+  }
+  return true;
+}
+
+// Raw HTTPS GET over SSLClient, used only for the Ethernet path (see
+// splitHttpsUrl's comment above for why). Handles both ways the server
+// might frame the response body — Content-Length or chunked
+// transfer-encoding — rather than assuming one, since getting this wrong
+// could misread "0" as "1" and wrongly open the gate.
+bool httpsGetReturnsOneEthernet(const String& url) {
+  String host, path;
+  if (!splitHttpsUrl(url, host, path)) {
+    Serial.println("LAN: neplatna URL");
+    return false;
+  }
+
+  EthernetClient rawClient;
+  SSLClient client(rawClient, TAs, (size_t)TAs_NUM, ETH_RAND_PIN);
+  if (!client.connect(host.c_str(), 443)) {
+    Serial.println("LAN: SSL connect zlyhal");
+    return false;
+  }
+
+  client.print(String("GET ") + path + " HTTP/1.1\r\n");
+  client.print(String("Host: ") + host + "\r\n");
+  client.print("Connection: close\r\n");
+  client.print("\r\n");
+
+  // These responses are always a tiny "0"/"1" body — nothing here should
+  // ever take long on a healthy connection, hence the generous-but-bounded
+  // timeout rather than waiting forever on a stalled socket.
+  String response = "";
+  unsigned long start = millis();
+  const unsigned long TIMEOUT_MS = 5000;
+  while (millis() - start < TIMEOUT_MS) {
+    while (client.available()) {
+      response += (char)client.read();
+    }
+    if (!client.connected() && !client.available()) break;
+    delay(5);
+  }
+  client.stop();
+
+  int headerEnd = response.indexOf("\r\n\r\n");
+  if (headerEnd < 0) {
+    Serial.println("LAN: neplatna HTTP odpoved (ziadne hlavicky)");
+    return false;
+  }
+  String headers = response.substring(0, headerEnd);
+  String headersLower = headers;
+  headersLower.toLowerCase();
+  String rest = response.substring(headerEnd + 4);
+
+  String body;
+  int clIdx = headersLower.indexOf("\r\ncontent-length:");
+  if (clIdx >= 0) {
+    int valStart = headers.indexOf(':', clIdx) + 1;
+    int valEnd = headers.indexOf('\r', valStart);
+    long len = headers.substring(valStart, valEnd).toInt();
+    body = rest.substring(0, len);
+  } else if (headersLower.indexOf("chunked") >= 0) {
+    // Minimal chunked-transfer-encoding decode: each chunk is a hex size
+    // line, that many raw bytes, a trailing \r\n, repeated until a
+    // zero-size chunk ends the stream.
+    int pos = 0;
+    while (pos < (int)rest.length()) {
+      int lineEnd = rest.indexOf("\r\n", pos);
+      if (lineEnd < 0) break;
+      long chunkSize = strtol(rest.substring(pos, lineEnd).c_str(), nullptr, 16);
+      if (chunkSize <= 0) break;
+      int dataStart = lineEnd + 2;
+      body += rest.substring(dataStart, dataStart + chunkSize);
+      pos = dataStart + chunkSize + 2;  // skip the chunk's own trailing \r\n
+    }
+  } else {
+    // Neither header present — whatever arrived before the connection
+    // closed IS the whole body (plain HTTP/1.0-style framing).
+    body = rest;
+  }
+
+  body.trim();
+  return body == "1";
+}
+
 // Shared by both trigger paths below. Dispatches on usingEthernet. The
 // WiFi path keeps the original "don't verify the server certificate"
 // trade-off (setInsecure()) — the Ethernet path can't make that same
@@ -292,21 +395,13 @@ bool httpGetReturnsOne(const String& url) {
       Serial.println("LAN kabel odpojeny, request preskoceny");
       return false;
     }
-    EthernetClient rawClient;
-    SSLClient client(rawClient, TAs, (size_t)TAs_NUM, ETH_RAND_PIN);
-    HTTPClient http;
-    http.begin(client, url);
-    int code = http.GET();
-    bool result = false;
-    if (code == 200) {
-      String body = http.getString();
-      body.trim();
-      result = (body == "1");
-    } else {
-      Serial.println("Request failed (LAN), HTTP code: " + String(code));
-    }
-    http.end();
-    return result;
+    // A false here means either a genuine comms problem (already logged
+    // with a specific reason inside httpsGetReturnsOneEthernet above) or
+    // an ordinary rejection (invalid/used ticket, no fresh trigger) —
+    // same "nothing extra to log for a normal reject" behavior the WiFi
+    // path below already has; the caller (checkInScannedTicket) prints
+    // its own "Scan rejected" message either way.
+    return httpsGetReturnsOneEthernet(url);
   }
 
   if (WiFi.status() != WL_CONNECTED) {
