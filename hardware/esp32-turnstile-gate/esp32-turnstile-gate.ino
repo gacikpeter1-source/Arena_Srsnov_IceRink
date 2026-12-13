@@ -48,12 +48,15 @@
 //     second thing to try if a future unit still stays black with this.
 //   - "Ethernet" by Arduino (the official library — supports W5100/W5200/
 //     W5500, not just the older W5100-only boards the name might suggest).
-//   - "SSLClient" by OSSLibraries/govorox — the Ethernet library's own
+//   - "SSLClient" by OPEnSLab-OSU — the Ethernet library's own
 //     EthernetClient has no TLS at all, and Cloud Functions only answer
-//     HTTPS, so this wraps it with the same "don't verify the server
-//     certificate" trade-off WiFiClientSecure.setInsecure() already makes
-//     below for the WiFi path (acceptable for a device on the club's own
-//     network calling one fixed, known cloudfunctions.net host).
+//     HTTPS. UNLIKE WiFiClientSecure.setInsecure(), this library has NO
+//     "skip verification" switch at all — it always validates the
+//     server's certificate against a trust-anchor file you generate once
+//     per deployment. See README.md "Generating trust_anchors.h" for the
+//     one-time step — the sketch will not compile without that file
+//     present (trust_anchors.h, defining TAs[]/TAs_NUM) sitting next to
+//     this .ino.
 // Everything else (WiFi, HTTPClient, WiFiClientSecure, HardwareSerial, SPI)
 // ships with the "esp32" board package itself.
 
@@ -64,6 +67,7 @@
 #include <SPI.h>
 #include <Ethernet.h>
 #include <SSLClient.h>
+#include "trust_anchors.h"  // generated once per deployment — see README.md
 #include <Adafruit_GFX.h>
 #include <Adafruit_SH110X.h>
 
@@ -113,6 +117,11 @@ const int ETH_SCLK_PIN = 23;
 const int ETH_MISO_PIN = 34;
 const int ETH_MOSI_PIN = 21;
 const int ETH_RST_PIN = 4;
+// SSLClient needs an analog pin to pull noise from for seeding its random
+// number generator — must be left genuinely unconnected (floating), which
+// GPIO35 already is in this design (it was only ever optional/unused as
+// the W5500's INT line, never actually wired — see README.md).
+const int ETH_RAND_PIN = 35;
 // Locally-administered MAC address (the 0x02 high bit marks it as "not a
 // real manufacturer address", which is exactly what we want for a
 // made-up one) — fine as-is for a single device. If more than one of
@@ -271,11 +280,12 @@ String urlEncode(const String& value) {
   return encoded;
 }
 
-// Shared by both trigger paths below. Dispatches on usingEthernet — same
-// "don't verify the server certificate" trade-off either way (setInsecure()
-// for WiFi, SSLClient's equivalent no-verify mode for Ethernet), fine for a
-// device on the club's own network calling one fixed, known
-// cloudfunctions.net host.
+// Shared by both trigger paths below. Dispatches on usingEthernet. The
+// WiFi path keeps the original "don't verify the server certificate"
+// trade-off (setInsecure()) — the Ethernet path can't make that same
+// trade-off at all: SSLClient has no equivalent switch, so it always
+// validates the server certificate against TAs[]/TAs_NUM (from
+// trust_anchors.h, generated once per deployment — see README.md).
 bool httpGetReturnsOne(const String& url) {
   if (usingEthernet) {
     if (Ethernet.linkStatus() == LinkOFF) {
@@ -283,8 +293,7 @@ bool httpGetReturnsOne(const String& url) {
       return false;
     }
     EthernetClient rawClient;
-    SSLClient client(rawClient);
-    client.setVerificationMode(SSLClient::SSL_NONE);
+    SSLClient client(rawClient, TAs, (size_t)TAs_NUM, ETH_RAND_PIN);
     HTTPClient http;
     http.begin(client, url);
     int code = http.GET();

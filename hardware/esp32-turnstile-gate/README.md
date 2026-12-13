@@ -33,6 +33,14 @@ plugged in or pulled out while the device is running, no reboot needed.
 permanently-wired install, purely as the fallback for if the cable ever
 gets unplugged.
 
+**The Ethernet/HTTPS path needs one extra one-time setup step — see
+"Generating trust_anchors.h" below** before it will even compile. Unlike
+WiFi's `WiFiClientSecure.setInsecure()`, the "SSLClient" library used for
+HTTPS over the W5500 has **no** "skip certificate verification" switch at
+all — it always validates the server's certificate against a small
+trust-anchor file generated once, specifically for this app's Cloud
+Functions host.
+
 See CLAUDE.md's "Entrance QR-scan check-in" section for how the ticket
 QR codes themselves are generated and what they encode.
 
@@ -156,7 +164,11 @@ ESP32 GPIO34 ◄─────────────────────�
 ```
 
 (`INT` on the module is unused by this firmware — link status is read over
-SPI via `Ethernet.linkStatus()` instead, so it doesn't need to be wired.)
+SPI via `Ethernet.linkStatus()` instead, so it doesn't need to be wired.
+ESP32 GPIO35 is also left genuinely unconnected — not to the module at
+all — specifically so the SSLClient library can use it as a floating
+noise source for its random number generator; see `ETH_RAND_PIN` in the
+`.ino` file and "Generating trust_anchors.h" further below.)
 
 Key points:
 - **This "Lite" W5500 breakout has no onboard voltage regulator** — power
@@ -235,10 +247,13 @@ Key points:
    type to `Adafruit_SSD1306`, `SH110X_WHITE` back to `SSD1306_WHITE`, and
    `display.begin(0, true)` back to `display.begin(SSD1306_SWITCHCAPVCC)`).
 4. Library Manager → install "Ethernet" (by Arduino) and "SSLClient" (by
-   OSSLibraries/govorox) — needed for the wired W5500 path. If you're not
-   wiring up Ethernet at all yet, these still need to be installed for the
+   OPEnSLab-OSU) — needed for the wired W5500 path. If you're not wiring
+   up Ethernet at all yet, these still need to be installed for the
    sketch to compile (the `#include`s are unconditional), they just won't
-   do anything until a W5500 is actually connected.
+   do anything until a W5500 is actually connected. You also need a
+   `trust_anchors.h` file in the sketch folder before this will compile
+   at all — see "Generating trust_anchors.h" below; this is a one-time
+   step, not something to redo per device.
 5. Open `esp32-turnstile-gate.ino`, fill in `WIFI_SSID`, `WIFI_PASSWORD`,
    `CLUB_ID`, and both base URLs (see "One-time server setup" above).
 6. Select your exact ESP32 board under Tools → Board, plug it in via USB,
@@ -253,15 +268,51 @@ Key points:
    once this all works once over USB, the OLED alone is enough to debug
    it later when running off a wall adapter with no PC attached at all.
 
-**Note on the SSLClient library specifically**: its exact API has shifted
-across versions (constructor signature, verification-mode setter name).
-This sketch was written against the common `SSLClient(Client&)` +
-`setVerificationMode(SSLClient::SSL_NONE)` shape, but it hasn't been
-compiled in this environment (no Arduino toolchain available here) — if
-the Arduino IDE reports a compile error on the `SSLClient`/`EthernetClient`
-lines specifically, that's almost certainly a version mismatch, not a
-wiring problem; paste the exact error back and it can be adjusted to match
-whatever version Library Manager installed.
+## Generating `trust_anchors.h` (required once, before the sketch compiles)
+
+The Ethernet/HTTPS path uses the "SSLClient" library (by OPEnSLab-OSU) to
+add TLS on top of the W5500's plain `EthernetClient` — Cloud Functions
+only answer over HTTPS, and the Ethernet library itself has no TLS at
+all. **Unlike WiFi's `WiFiClientSecure.setInsecure()`, this library has
+no "skip certificate verification" switch whatsoever** — `connect()`
+simply refuses the connection unless you've given it a matching
+trust-anchor (the certificate authority that signed the server's
+certificate) ahead of time, baked into a small generated header file.
+
+1. Open **https://openslab-osu.github.io/bearssl-certificate-utility/**
+   in a browser — the library's own web tool for this, no Python/openssl
+   command-line needed.
+2. Enter this app's Cloud Functions host (same one already in
+   `GATE_STATUS_BASE_URL`/`GATE_SCAN_CHECKIN_BASE_URL`, just the hostname,
+   no `https://` and no path):
+   `us-central1-arena-srsnov-reservation.cloudfunctions.net`
+3. If the tool shows you the certificate chain and lets you pick which
+   one to pin, **pick the top-most/root certificate authority, not the
+   leaf certificate for this one specific hostname** — a root CA changes
+   on the order of years; the leaf certificate for one specific Google
+   host can rotate every few months, which would otherwise mean the
+   turnstile silently stops accepting the LAN path again whenever Google
+   rotates it, until this file is regenerated.
+4. Download the resulting file and name it exactly `trust_anchors.h`.
+5. In Arduino IDE, with `esp32-turnstile-gate.ino` open: **Sketch → Add
+   File...** → select `trust_anchors.h`. It should now appear as a second
+   tab next to the main sketch tab, and the `#include "trust_anchors.h"`
+   near the top of the `.ino` will resolve.
+
+This is a one-time step for this one deployment (one club, one Cloud
+Functions host) — it doesn't need repeating per individual ESP32 unit, and
+it's independent of the breadboard-vs-final-PCB question. If a future
+deployment ever points at a different Firebase project (a different
+customer's own `cloudfunctions.net` host, per CLAUDE.md's multi-tenant
+section), that deployment needs its own `trust_anchors.h` generated
+against its own host.
+
+**If the Arduino IDE still reports a compile error inside `SSLClient.h`
+itself** (not inside this `.ino` file) — this sketch's exact constructor
+call (`SSLClient(rawClient, TAs, (size_t)TAs_NUM, ETH_RAND_PIN)`) was
+confirmed against this library's own source/README directly, but a
+different installed library version could still phrase something
+slightly differently; paste the exact error back and it can be adjusted.
 
 ## Testing without a real ticket in hand
 
@@ -279,9 +330,13 @@ server accepted or rejected it.
 
 ## What this prototype deliberately doesn't do yet
 
-- No certificate pinning (uses `setInsecure()` on WiFi / SSLClient's
-  equivalent no-verify mode on Ethernet — fine for a bench test on a
-  trusted network, worth revisiting for a permanent installation).
+- The WiFi path has no certificate pinning (uses `setInsecure()` — fine
+  for a bench test on a trusted network, worth revisiting for a permanent
+  installation). The Ethernet path is the opposite: it's pinned to
+  whichever root CA `trust_anchors.h` was generated against (see
+  "Generating trust_anchors.h" above) — nothing to revisit there, but
+  worth remembering if that root CA is ever retired, which would need a
+  freshly-generated `trust_anchors.h`.
 - No retry if a poll/scan's HTTPS response is lost after the server
   already committed its side (consumed the trigger, or marked a ticket
   checked in) — see the comments above `pollFallbackTrigger()`/
