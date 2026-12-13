@@ -338,8 +338,15 @@ bool httpsGetReturnsOneEthernet(const String& url) {
     return false;
   }
 
+  // SSL_NONE silences SSLClient's own internal Serial logging — the
+  // "Cannot operate on a closed SSL connection"/"Socket was dropped
+  // unexpectedly" lines it prints at the default SSL_WARN level are just
+  // noise here: expected once the server closes the connection after
+  // sending its response (we asked for "Connection: close" above), not a
+  // real problem. Real failures are still reported via this function's
+  // own Serial.println() calls.
   EthernetClient rawClient;
-  SSLClient client(rawClient, TAs, (size_t)TAs_NUM, ETH_RAND_PIN);
+  SSLClient client(rawClient, TAs, (size_t)TAs_NUM, ETH_RAND_PIN, 1, SSLClient::SSL_NONE);
   if (!client.connect(host.c_str(), 443)) {
     Serial.println("LAN: SSL connect zlyhal");
     return false;
@@ -360,7 +367,11 @@ bool httpsGetReturnsOneEthernet(const String& url) {
     while (client.available()) {
       response += (char)client.read();
     }
-    if (!client.connected() && !client.available()) break;
+    // Stop as soon as the connection is gone — any bytes the server sent
+    // before closing have already been drained by the available()/read()
+    // loop just above; calling available() again on an already-closed
+    // connection serves no purpose (the server won't send more).
+    if (!client.connected()) break;
     delay(5);
   }
   client.stop();
