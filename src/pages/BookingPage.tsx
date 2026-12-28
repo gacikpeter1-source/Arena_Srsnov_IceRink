@@ -9,6 +9,7 @@ import { addDays, formatDateISO, localizedName } from '@/lib/utils'
 import { Booking, FreeIceSlot, Rink, Zone } from '@/types'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { PillTabs } from '@/components/ui/pill-tabs'
 import BookingModal from '@/components/BookingModal'
 import RinkDiagram from '@/components/RinkDiagram'
 import AvailabilityGrid from '@/components/AvailabilityGrid'
@@ -293,24 +294,14 @@ export default function BookingPage() {
         )}
 
         {/* List vs full-week grid view toggle */}
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            variant={viewMode === 'list' ? 'default' : 'outline'}
-            onClick={() => setViewMode('list')}
-            className={viewMode === 'list' ? 'bg-primary hover:bg-primary-gold text-primary-foreground' : ''}
-          >
-            {t('home.viewList')}
-          </Button>
-          <Button
-            size="sm"
-            variant={viewMode === 'grid' ? 'default' : 'outline'}
-            onClick={() => setViewMode('grid')}
-            className={viewMode === 'grid' ? 'bg-primary hover:bg-primary-gold text-primary-foreground' : ''}
-          >
-            {t('home.viewGrid')}
-          </Button>
-        </div>
+        <PillTabs
+          options={[
+            { value: 'list', label: t('home.viewList') },
+            { value: 'grid', label: t('home.viewGrid') }
+          ]}
+          value={viewMode}
+          onChange={(v) => setViewMode(v as 'list' | 'grid')}
+        />
       </div>
 
       {visibleRinks.length === 0 ? (

@@ -9,7 +9,7 @@ import { queueCancellationEmail, queueSeriesCancellationEmail } from '@/lib/emai
 import { isSupportedLanguage } from '@/i18n'
 import { Booking, BookingSeries, Zone } from '@/types'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
+import { HoldToConfirmButton } from '@/components/ui/hold-to-confirm-button'
 import AddToCalendarButtons from '@/components/AddToCalendarButtons'
 import { IcsEventInput } from '@/lib/ics'
 import { localizedName } from '@/lib/utils'
@@ -180,14 +180,13 @@ export default function SeriesCancelPage() {
                           locked ? (
                             <span className="text-status-muted text-xs">{t('manageSeries.occurrenceLocked')}</span>
                           ) : (
-                            <Button
+                            <HoldToConfirmButton
                               size="sm"
-                              variant="destructive"
+                              fullWidth={false}
                               disabled={cancellingId === o.id || cancellingAll}
-                              onClick={() => handleCancelOne(o)}
-                            >
-                              {t('manageSeries.cancelOccurrence')}
-                            </Button>
+                              onConfirm={() => handleCancelOne(o)}
+                              label={t('manageSeries.cancelOccurrence')}
+                            />
                           )
                         ) : (
                           <span className="text-status-muted text-xs">{t('admin.statusCancelled')}</span>
@@ -199,9 +198,7 @@ export default function SeriesCancelPage() {
               </div>
 
               {cancellableCount > 0 ? (
-                <Button onClick={handleCancelAll} variant="destructive" className="w-full" disabled={cancellingAll}>
-                  {t('manageSeries.cancelSeries')}
-                </Button>
+                <HoldToConfirmButton onConfirm={handleCancelAll} disabled={cancellingAll} label={t('manageSeries.cancelSeries')} />
               ) : confirmedCount > 0 ? (
                 <p className="text-status-muted text-sm">{t('manageBooking.cancellationLocked')}</p>
               ) : (

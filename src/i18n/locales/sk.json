@@ -17,7 +17,9 @@
     "remove": "Odstrániť",
     "delete": "Zmazať",
     "date": "Dátum",
-    "time": "Čas"
+    "time": "Čas",
+    "holdToConfirm": "Podržte na potvrdenie",
+    "search": "Hľadať"
   },
   "nav": {
     "brand": "Rezervácia ľadovej plochy",

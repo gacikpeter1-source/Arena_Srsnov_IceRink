@@ -10,6 +10,7 @@ import { Booking } from '@/types'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { SearchExpandInput } from '@/components/ui/search-expand-input'
 import { Label } from '@/components/ui/label'
 import AdminCreateBookingModal from '@/components/AdminCreateBookingModal'
 import EditBookingModal from '@/components/EditBookingModal'
@@ -314,11 +315,10 @@ export default function AdminDashboardPage() {
             </div>
             <div className="flex-1 min-w-[180px]">
               <Label className="text-white">{t('rinkSchedule.filterName')}</Label>
-              <Input
+              <SearchExpandInput
                 value={filterName}
-                onChange={(e) => setFilterName(e.target.value)}
+                onChange={setFilterName}
                 placeholder={t('rinkSchedule.filterNamePlaceholder')}
-                className="bg-background-dark border-border text-white"
               />
             </div>
             {hasActiveFilter && (

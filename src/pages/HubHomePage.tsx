@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useClubData } from '@/hooks/useClubData'
 import { useAuth } from '@/contexts/AuthContext'
+import { useMagneticHover } from '@/hooks/useMagneticHover'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 
@@ -15,6 +16,7 @@ interface ServiceCardProps {
 function ServiceCard({ title, description, href, external }: ServiceCardProps) {
   const { t } = useTranslation()
   const enabled = Boolean(href)
+  const magnetic = useMagneticHover<HTMLAnchorElement>()
 
   const content = (
     <Card className={`arena-card h-full ${enabled ? '' : 'opacity-60'}`}>
@@ -33,13 +35,29 @@ function ServiceCard({ title, description, href, external }: ServiceCardProps) {
   if (!enabled) return content
   if (external) {
     return (
-      <a href={href} target="_blank" rel="noopener noreferrer" className="block h-full">
+      <a
+        ref={magnetic.ref}
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="block h-full"
+        onMouseMove={magnetic.onMouseMove}
+        onMouseLeave={magnetic.onMouseLeave}
+        style={magnetic.style}
+      >
         {content}
       </a>
     )
   }
   return (
-    <Link to={href!} className="block h-full">
+    <Link
+      ref={magnetic.ref}
+      to={href!}
+      className="block h-full"
+      onMouseMove={magnetic.onMouseMove}
+      onMouseLeave={magnetic.onMouseLeave}
+      style={magnetic.style}
+    >
       {content}
     </Link>
   )

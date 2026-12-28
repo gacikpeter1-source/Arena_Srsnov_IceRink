@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog'
 import { Button } from './ui/button'
+import { ProgressButton } from './ui/progress-button'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
 import {
@@ -438,13 +439,14 @@ export default function BookingModal({
             <Button type="button" variant="outline" onClick={handleClose} className="flex-1 border-border text-white">
               {t('common.cancel')}
             </Button>
-            <Button
+            <ProgressButton
               type="submit"
-              disabled={submitting}
+              loading={submitting}
+              loadingLabel={t('booking.booking')}
               className="flex-1 bg-primary hover:bg-primary-gold text-primary-foreground"
             >
-              {submitting ? t('booking.booking') : t('booking.confirmBooking')}
-            </Button>
+              {t('booking.confirmBooking')}
+            </ProgressButton>
           </DialogFooter>
         </form>
       </DialogContent>

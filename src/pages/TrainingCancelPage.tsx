@@ -14,7 +14,7 @@ import {
 import { isSupportedLanguage } from '@/i18n'
 import { TrainingBundle, TrainingBundleRegistration, TrainingRegistration, TrainingSession } from '@/types'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
+import { HoldToConfirmButton } from '@/components/ui/hold-to-confirm-button'
 import BackButton from '@/components/BackButton'
 
 type State = 'loading' | 'invalid' | 'expired' | 'ready' | 'locked' | 'pending' | 'waitlist' | 'already_cancelled' | 'cancelled' | 'error'
@@ -201,9 +201,7 @@ export default function TrainingCancelPage({ kind }: TrainingCancelPageProps) {
               {state === 'locked' ? (
                 <p className="text-status-muted text-sm">{t('trainingCancel.cancellationLocked')}</p>
               ) : (
-                <Button onClick={handleCancel} variant="destructive" className="w-full">
-                  {t('trainingCancel.cancelThis')}
-                </Button>
+                <HoldToConfirmButton onConfirm={handleCancel} label={t('trainingCancel.cancelThis')} />
               )}
             </div>
           )}

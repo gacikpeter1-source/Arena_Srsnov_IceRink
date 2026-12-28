@@ -17,7 +17,9 @@
     "remove": "Remove",
     "delete": "Delete",
     "date": "Date",
-    "time": "Time"
+    "time": "Time",
+    "holdToConfirm": "Hold to confirm",
+    "search": "Search"
   },
   "nav": {
     "brand": "Ice Rink Booking",

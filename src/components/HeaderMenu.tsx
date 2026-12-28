@@ -75,15 +75,19 @@ export default function HeaderMenu({ club }: HeaderMenuProps) {
         <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
 
-      {open && (
-        <div className="absolute right-0 mt-2 w-60 rounded-lg border border-border bg-background-card shadow-lg py-2 z-50">
-          {staff && (
-            <div className="px-4 py-2 border-b border-border mb-1">
-              <p className="text-white text-sm font-medium truncate">{staff.name}</p>
-              <p className="text-text-muted text-xs">{roleLabel}</p>
-            </div>
-          )}
-          {canInstall && (
+      <div
+        aria-hidden={!open}
+        className={`absolute right-0 mt-2 w-60 origin-top-right rounded-lg border border-border bg-background-card shadow-lg py-2 z-50 transition duration-150 ease-out ${
+          open ? 'opacity-100 scale-100' : 'opacity-0 scale-95 pointer-events-none'
+        }`}
+      >
+        {staff && (
+          <div className="px-4 py-2 border-b border-border mb-1">
+            <p className="text-white text-sm font-medium truncate">{staff.name}</p>
+            <p className="text-text-muted text-xs">{roleLabel}</p>
+          </div>
+        )}
+        {canInstall && (
             <button
               type="button"
               onClick={() => {
@@ -191,13 +195,12 @@ export default function HeaderMenu({ club }: HeaderMenuProps) {
               {t('nav.subscription')}
             </Link>
           )}
-          {club && (
-            <div className="px-4 py-2">
-              <ContactUsButton club={club} />
-            </div>
-          )}
-        </div>
-      )}
+        {club && (
+          <div className="px-4 py-2">
+            <ContactUsButton club={club} />
+          </div>
+        )}
+      </div>
     </div>
   )
 }

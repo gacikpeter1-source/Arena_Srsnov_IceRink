@@ -9,6 +9,7 @@ import { addDays, formatDateISO, getMonthEnd, getMonthStart, getWeekStart } from
 import { StaffUser, TrainingBundle, TrainingSeries, TrainingSession } from '@/types'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { PillTabs } from '@/components/ui/pill-tabs'
 import TrainingRegistrationModal from '@/components/TrainingRegistrationModal'
 import TrainingSessionCard from '@/components/TrainingSessionCard'
 import TrainingMonthCalendar from '@/components/TrainingMonthCalendar'
@@ -91,11 +92,6 @@ export default function TrainingCalendarPage() {
 
   const closeModal = () => setSelectedSession(null)
 
-  const viewButtonClass = (mode: ViewMode) =>
-    `px-3 py-1.5 rounded-md text-sm transition-colors ${
-      viewMode === mode ? 'bg-primary text-primary-foreground' : 'text-text-secondary hover:text-primary'
-    }`
-
   return (
     <div className="content-container py-6 space-y-6">
       <BackButton fallback="/" />
@@ -126,17 +122,15 @@ export default function TrainingCalendarPage() {
         </select>
       </div>
 
-      <div className="flex gap-1 bg-background-dark border border-border rounded-md p-1 w-fit">
-        <button type="button" className={viewButtonClass('month')} onClick={() => setViewMode('month')}>
-          {t('trainingCalendar.viewMonth')}
-        </button>
-        <button type="button" className={viewButtonClass('week')} onClick={() => setViewMode('week')}>
-          {t('trainingCalendar.viewWeek')}
-        </button>
-        <button type="button" className={viewButtonClass('list')} onClick={() => setViewMode('list')}>
-          {t('trainingCalendar.viewList')}
-        </button>
-      </div>
+      <PillTabs
+        options={[
+          { value: 'month', label: t('trainingCalendar.viewMonth') },
+          { value: 'week', label: t('trainingCalendar.viewWeek') },
+          { value: 'list', label: t('trainingCalendar.viewList') }
+        ]}
+        value={viewMode}
+        onChange={(v) => setViewMode(v as ViewMode)}
+      />
 
       {loading ? (
         <p className="text-text-muted">{t('common.loading')}</p>

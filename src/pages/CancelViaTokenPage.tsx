@@ -10,7 +10,7 @@ import { isSupportedLanguage } from '@/i18n'
 import { localizedName } from '@/lib/utils'
 import { Booking, Zone } from '@/types'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
+import { HoldToConfirmButton } from '@/components/ui/hold-to-confirm-button'
 import AddToCalendarButtons from '@/components/AddToCalendarButtons'
 import BackButton from '@/components/BackButton'
 
@@ -135,9 +135,7 @@ export default function CancelViaTokenPage() {
               {isPastCancellationCutoff(booking.date, booking.startTime, club.timezone) ? (
                 <p className="text-status-muted text-sm">{t('manageBooking.cancellationLocked')}</p>
               ) : (
-                <Button onClick={handleCancel} variant="destructive" className="w-full">
-                  {t('manageBooking.cancelThisBooking')}
-                </Button>
+                <HoldToConfirmButton onConfirm={handleCancel} label={t('manageBooking.cancelThisBooking')} />
               )}
             </div>
           )}
