@@ -164,7 +164,7 @@ export default function AdminCreateBookingModal({
   if (seriesResult) {
     return (
       <Dialog open={isOpen} onOpenChange={handleClose}>
-        <DialogContent className="bg-background-card max-w-md">
+        <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-white text-xl">{t('booking.seriesConfirmed')}</DialogTitle>
           </DialogHeader>
@@ -203,7 +203,7 @@ export default function AdminCreateBookingModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
-      <DialogContent className="bg-background-card max-w-md">
+      <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="text-white text-xl">{t('admin.newReservation')}</DialogTitle>
         </DialogHeader>

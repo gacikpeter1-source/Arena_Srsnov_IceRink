@@ -8,10 +8,10 @@ import {
   fetchRinkScheduleEntries,
   fetchRinkScheduleOccurrences,
   startRinkScheduleEntryRepeat,
-  RINK_SCHEDULE_FOREVER_WINDOW
+  RINK_SCHEDULE_FOREVER_WINDOW,
+  CreateRinkScheduleEntryInput
 } from '@/lib/rinkSchedule'
-import { findSlotConflict, findOverlapConflict, resolveSlotConflict, SlotConflict } from '@/lib/rinkConflicts'
-import { SlotUnavailableError, SeriesRecurrence, SERIES_MAX_OCCURRENCES, cancelBooking, isPastAdminVisibilityCutoff } from '@/lib/bookings'
+import { SeriesRecurrence, SERIES_MAX_OCCURRENCES, cancelBooking, isPastAdminVisibilityCutoff } from '@/lib/bookings'
 import { formatDateISO, addDays, localizedName, withRoomPrefix } from '@/lib/utils'
 import { Link } from 'react-router-dom'
 import { Booking, RinkScheduleEntry, SeriesFrequency } from '@/types'
@@ -23,35 +23,43 @@ import { Label } from '@/components/ui/label'
 import BackButton from '@/components/BackButton'
 import RinkScheduleImportPanel from '@/components/RinkScheduleImportPanel'
 import RinkScheduleEditModal from '@/components/RinkScheduleEditModal'
+import RinkScheduleConflictModal, { RinkScheduleConflictItem } from '@/components/RinkScheduleConflictModal'
+import RinkScheduleForeverConversionModal from '@/components/RinkScheduleForeverConversionModal'
 import QrCodeDisplay from '@/components/QrCodeDisplay'
 import RoomPrefixInput from '@/components/RoomPrefixInput'
 
 /**
  * Staff/trainer "who has the ice when" schedule — see CLAUDE.md's "Rink
- * team schedule" section. Every entry blocks real ice (createBooking/
- * createBookingSeries under the hood via lib/rinkSchedule.ts), so this
- * page is deliberately just a manual create form + Excel import + a flat
- * list, not a second source of availability truth — the atomic booking
- * transaction is what actually prevents a double-booking, this page just
- * surfaces its result.
+ * team schedule" section. Every entry still creates a real Booking
+ * (createBooking/createBookingSeries under the hood via
+ * lib/rinkSchedule.ts), so it still shows on the TV board, exports, and
+ * utilization reports — but every call in that file now passes
+ * allowOverlap: true, so staff can stack several entries onto the same
+ * rink/zone/time with no blocking at all (per explicit club request —
+ * see lib/rinkSchedule.ts's own top-of-file doc comment). The public
+ * customer-facing /book flow never sets that flag, so a real customer
+ * booking is still fully protected against double-booking either way.
  */
 export default function RinkSchedulePage() {
   const { t, i18n } = useTranslation()
   const { user, staff } = useAuth()
   const { club, rinks, zones } = useClubData()
   const canManage = staff?.isTrainer || staff?.role === 'assistant' || staff?.role === 'owner' || staff?.role === 'superadmin'
-  // Overwriting someone else's real reservation is a bigger action than
-  // just planning a schedule entry — restricted to ice-rink staff
-  // (assistant/owner/superadmin), not a plain trainer account, even
-  // though a trainer can otherwise fully use this page. Mirrors the same
-  // gate on TournamentDetailPage.tsx's own conflict-replace flow.
-  const canReplaceReservations = staff?.role === 'assistant' || staff?.role === 'owner' || staff?.role === 'superadmin'
 
   const [entries, setEntries] = useState<(RinkScheduleEntry & { id: string })[]>([])
   const [occurrencesByEntry, setOccurrencesByEntry] = useState<Map<string, (Booking & { id: string })[]>>(new Map())
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [editing, setEditing] = useState<{ entry: RinkScheduleEntry & { id: string }; occurrence: Booking & { id: string } } | null>(null)
+  // See findConflicts/handleConflictResolve below — set when the create
+  // form's target rink/date/time already matches one or more live
+  // occurrences, pausing the actual createRinkScheduleEntry call until
+  // staff picks how to resolve it.
+  const [pendingConflict, setPendingConflict] = useState<{ conflicts: RinkScheduleConflictItem[]; entryInput: CreateRinkScheduleEntryInput } | null>(null)
+  // The repeatForever entry currently being converted to a bounded series
+  // via RinkScheduleForeverConversionModal (see its own "convert" button
+  // in the entries table below).
+  const [convertingEntry, setConvertingEntry] = useState<(RinkScheduleEntry & { id: string }) | null>(null)
 
   // Quick filters over the entries table below — independent of the
   // create-form's own rinkId/date/startTime state above, so picking a
@@ -62,6 +70,11 @@ export default function RinkSchedulePage() {
   const [filterName, setFilterName] = useState('')
   const hasActiveFilter = !!(filterRinkId || filterDate || filterTime || filterName)
 
+  // Defaults to tomorrow — the most common use case ("did I plan tomorrow
+  // correctly?") — but staff can pick any date. Purely a read-only query
+  // param passed to the TV screen; nothing here writes anything.
+  const [previewDate, setPreviewDate] = useState(formatDateISO(addDays(new Date(), 1)))
+
   const [rinkId, setRinkId] = useState('')
   const [zoneId, setZoneId] = useState('')
   const [teamName, setTeamName] = useState('')
@@ -70,6 +83,12 @@ export default function RinkSchedulePage() {
   const [date, setDate] = useState(formatDateISO(new Date()))
   const [startTime, setStartTime] = useState('17:00')
   const [durationMinutes, setDurationMinutes] = useState(60)
+  // See RinkScheduleEntry.isInformational's own doc comment — a one-off
+  // entry deliberately created with NO real Booking behind it, so it can
+  // be written onto an already-full day/time. Mutually exclusive with the
+  // repeat checkbox below (one-off only for now, see CLAUDE.md), so
+  // checking this one forces `repeat` off and hides that section entirely.
+  const [isInformational, setIsInformational] = useState(false)
   const [repeat, setRepeat] = useState(false)
   const [frequency, setFrequency] = useState<SeriesFrequency>('weekly')
   const [recurrenceType, setRecurrenceType] = useState<'count' | 'until' | 'forever'>('count')
@@ -77,7 +96,6 @@ export default function RinkSchedulePage() {
   const [untilDate, setUntilDate] = useState(() => formatDateISO(addDays(new Date(), 56)))
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [conflict, setConflict] = useState<SlotConflict | null>(null)
 
   const activeRinks = rinks.filter((r) => r.active).sort((a, b) => a.sortOrder - b.sortOrder)
   const zonesForRink = zones.filter((z) => z.rinkId === rinkId).sort((a, b) => a.slotIndex - b.slotIndex)
@@ -120,52 +138,71 @@ export default function RinkSchedulePage() {
   }, [activeRinks])
 
   useEffect(() => {
-    if (zonesForRink.length && !zonesForRink.some((z) => z.id === zoneId)) setZoneId(zonesForRink[0].id)
+    // The zone picker is hidden (see its own comment in the JSX below) —
+    // every new entry always books the rink's whole-rink 'full' zone,
+    // computed here instead of left to a dropdown. Falls back to whatever
+    // zone exists if a rink somehow has no 'full' zone configured, rather
+    // than leaving zoneId empty and blocking the form.
+    const fullZone = zonesForRink.find((z) => z.mode === 'full')
+    if (fullZone) {
+      if (zoneId !== fullZone.id) setZoneId(fullZone.id)
+    } else if (zonesForRink.length && !zonesForRink.some((z) => z.id === zoneId)) {
+      setZoneId(zonesForRink[0].id)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zonesForRink])
-
-  // Proactive heads-up before submitting: lets staff see, while still
-  // picking rink/zone/date/time/duration, whether a tournament match (or
-  // another schedule entry) already occupies overlapping ice — a real
-  // time-interval check (findOverlapConflict), not just an exact-slot
-  // match, since sessions here don't all start on a clean grid (see
-  // CLAUDE.md's "Tournament ↔ rink schedule conflicts" section). Debounced
-  // since it fires on every keystroke in the time/duration fields.
-  useEffect(() => {
-    if (!club || !rinkId || !zoneId || !date || !startTime || !durationMinutes) {
-      setConflict(null)
-      return
-    }
-    let cancelled = false
-    const timer = setTimeout(() => {
-      findOverlapConflict(club.id, rinkId, zoneId, zones, date, startTime, durationMinutes).then((result) => {
-        if (!cancelled) setConflict(result)
-      })
-    }, 300)
-    return () => {
-      cancelled = true
-      clearTimeout(timer)
-    }
-  }, [club, rinkId, zoneId, zones, date, startTime, durationMinutes])
 
   const handleFrequencyChange = (next: SeriesFrequency) => {
     setFrequency(next)
     setCount((c) => Math.min(c, SERIES_MAX_OCCURRENCES[next]))
   }
 
+  // Finds every currently-live occurrence sharing the exact same rink/date/
+  // start time as the one about to be created — scanned client-side over
+  // the already-loaded entries/occurrencesByEntry state (kept fresh by
+  // refresh(), called after every create/delete on this page) rather than
+  // a fresh Firestore query, since this is a single-admin-at-a-time tool.
+  // Used by handleSubmit below to decide whether to show
+  // RinkScheduleConflictModal before actually creating anything.
+  const findConflicts = (targetRinkId: string, targetDate: string, targetStartTime: string): RinkScheduleConflictItem[] => {
+    const conflicts: RinkScheduleConflictItem[] = []
+    for (const entry of entries) {
+      for (const occurrence of occurrencesByEntry.get(entry.id) ?? []) {
+        if (occurrence.rinkId === targetRinkId && occurrence.date === targetDate && occurrence.startTime === targetStartTime) {
+          conflicts.push({ entry, occurrence })
+        }
+      }
+    }
+    return conflicts
+  }
+
+  const submitEntry = async (entryInput: CreateRinkScheduleEntryInput) => {
+    setCreating(true)
+    setError(null)
+    try {
+      await createRinkScheduleEntry(entryInput)
+      setTeamName('')
+      setRoom('')
+      setAwayRoom('')
+      refresh()
+    } catch {
+      setError(t('common.error'))
+    } finally {
+      setCreating(false)
+    }
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!club || !user || !staff || !rinkId || !zoneId || !teamName.trim()) return
-    setCreating(true)
-    setError(null)
     const recurrence: SeriesRecurrence | undefined =
-      repeat && recurrenceType !== 'forever'
+      !isInformational && repeat && recurrenceType !== 'forever'
         ? recurrenceType === 'count'
           ? { type: 'count', frequency, count }
           : { type: 'until', frequency, endDate: untilDate }
         : undefined
-    const repeatForeverFrequency = repeat && recurrenceType === 'forever' ? frequency : undefined
-    const entryInput = {
+    const repeatForeverFrequency = !isInformational && repeat && recurrenceType === 'forever' ? frequency : undefined
+    const entryInput: CreateRinkScheduleEntryInput = {
       clubId: club.id,
       rinkId,
       zoneId,
@@ -180,62 +217,45 @@ export default function RinkSchedulePage() {
       durationMinutes,
       timezone: club.timezone,
       recurrence,
-      repeatForeverFrequency
+      repeatForeverFrequency,
+      informational: isInformational
     }
-    try {
-      if (!recurrence && !repeatForeverFrequency) {
-        // Real interval-overlap check before ever calling createBooking —
-        // its own transaction only locks the exact zoneId+startTime being
-        // requested, so it would happily create a 'full' booking even
-        // while a half/third zone on the same rink already covers that
-        // time. A rink can have more than one thing blocking a requested
-        // slot (e.g. both halves already taken), so this resolves one
-        // conflict at a time and re-checks until the slot is genuinely
-        // free or the user declines a replace.
-        let overlap = await findOverlapConflict(club.id, rinkId, zoneId, zones, date, startTime, durationMinutes)
-        while (overlap) {
-          if (overlap.ownerId && canReplaceReservations && confirm(t('rinkSchedule.confirmReplace', { label: overlap.label }))) {
-            await resolveSlotConflict(overlap)
-            overlap = await findOverlapConflict(club.id, rinkId, zoneId, zones, date, startTime, durationMinutes)
-          } else {
-            setError(t('rinkSchedule.slotUnavailable'))
-            setCreating(false)
-            return
-          }
-        }
+    // createRinkScheduleEntry itself still never blocks on this (it always
+    // passes allowOverlap: true — see this file's own top-of-file doc
+    // comment and CreateBookingInput.allowOverlap in lib/bookings.ts), so
+    // this proactive check is purely a staff-facing heads-up/choice, not a
+    // hard stop: skipped entirely for an informational entry, which has no
+    // real occurrence to collide with in the first place.
+    if (!isInformational) {
+      const conflicts = findConflicts(rinkId, date, startTime)
+      if (conflicts.length > 0) {
+        setPendingConflict({ conflicts, entryInput })
+        return
       }
-      await createRinkScheduleEntry(entryInput)
-      setTeamName('')
-      setRoom('')
-      setAwayRoom('')
-      refresh()
-    } catch (err) {
-      if (err instanceof SlotUnavailableError && !recurrence) {
-        // Fallback for a race the proactive overlap check above couldn't
-        // catch (someone else booked the exact same slot in between) —
-        // exact-slot lookup, same as before.
-        const found = await findSlotConflict(club.id, zoneId, date, startTime)
-        if (found?.ownerId && canReplaceReservations && confirm(t('rinkSchedule.confirmReplace', { label: found.label }))) {
-          try {
-            await resolveSlotConflict(found)
-            await createRinkScheduleEntry(entryInput)
-            setTeamName('')
-            setRoom('')
-            setAwayRoom('')
-            refresh()
-          } catch {
-            setError(t('common.error'))
-          }
-        } else {
-          setError(t('rinkSchedule.slotUnavailable'))
-        }
-      } else {
-        setError(err instanceof SlotUnavailableError ? t('rinkSchedule.slotUnavailable') : t('common.error'))
-      }
-    } finally {
-      setCreating(false)
     }
+    await submitEntry(entryInput)
   }
+
+  // Resolves RinkScheduleConflictModal's choice, then (for every choice but
+  // an outright cancel) proceeds to create the originally-pending entry —
+  // see RinkScheduleConflictModal's own doc comment for what each action
+  // means. Cancelling/deleting the conflicting occurrence(s)/entry(ies)
+  // first, before creating, means a 'full'-zone new entry doesn't end up
+  // "conflicting with itself" in some later read of the data.
+  const handleConflictResolve = async (action: 'occurrence' | 'series' | 'skip') => {
+    if (!pendingConflict) return
+    const { conflicts, entryInput } = pendingConflict
+    setPendingConflict(null)
+    if (action === 'occurrence') {
+      await Promise.all(conflicts.map((c) => cancelBooking(c.occurrence.id).catch(() => {})))
+    } else if (action === 'series') {
+      const uniqueEntries = Array.from(new Map(conflicts.map((c) => [c.entry.id, c.entry])).values())
+      await Promise.all(uniqueEntries.map((e) => deleteRinkScheduleEntry(e).catch(() => {})))
+    }
+    await submitEntry(entryInput)
+  }
+
+  const handleConflictCancel = () => setPendingConflict(null)
 
   // d.m.yyyy, built directly from the stored ISO string's own parts — no
   // UTC/local ambiguity for a pure string reformat, same technique
@@ -244,6 +264,23 @@ export default function RinkSchedulePage() {
     const [y, m, d] = isoDate.split('-')
     return `${Number(d)}.${Number(m)}.${y}`
   }
+
+  // Localized weekday name (e.g. "Pondelok") — same technique
+  // FreeIceSlotsPage.tsx's own dayName already uses: a staff admin page
+  // follows whichever language the UI is currently in, unlike the TV
+  // boards' fixed-Slovak day names (not something a kiosk viewer picks).
+  const dayFormatter = new Intl.DateTimeFormat(i18n.language, { weekday: 'long' })
+  const dayName = (isoDate: string) => {
+    const name = dayFormatter.format(new Date(`${isoDate}T00:00:00`))
+    return name.charAt(0).toUpperCase() + name.slice(1)
+  }
+
+  // A real season's worth of rows means the actions cell has to hold up to
+  // 4 buttons per row — the default `sm` Button size left them wrapping
+  // onto 2-3 lines per row (see the reported screenshot). This shared,
+  // tighter className (plus shortened labels on the two longest buttons
+  // below) is what gets a full row's actions onto a single line instead.
+  const actionBtnClass = 'h-7 px-2 text-xs'
 
   const handleStartRepeat = async (entry: RinkScheduleEntry & { id: string }) => {
     if (!club) return
@@ -257,7 +294,8 @@ export default function RinkSchedulePage() {
   }
 
   const handleDelete = async (entry: RinkScheduleEntry & { id: string }) => {
-    if (!confirm(t('rinkSchedule.confirmDelete'))) return
+    const confirmMessage = entry.isInformational ? t('rinkSchedule.confirmDeleteInformational') : t('rinkSchedule.confirmDelete')
+    if (!confirm(confirmMessage)) return
     setBusyId(entry.id)
     try {
       await deleteRinkScheduleEntry(entry)
@@ -376,6 +414,27 @@ export default function RinkSchedulePage() {
               <p className="text-text-muted text-xs">{t('rinkSchedule.tvShortcutHint')}</p>
               <p className="mono text-primary text-xl font-bold">{window.location.origin}/tv</p>
             </div>
+            <div className="mt-2 rounded-md border border-border bg-background-dark px-3 py-2 space-y-2">
+              <p className="text-white text-sm font-medium">{t('rinkSchedule.previewTitle')}</p>
+              <p className="text-text-muted text-xs">{t('rinkSchedule.previewHint')}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  type="date"
+                  value={previewDate}
+                  onChange={(e) => setPreviewDate(e.target.value)}
+                  className="w-auto"
+                />
+                <Link
+                  to={`/rozvrh?display=tv&date=${previewDate}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Button type="button" size="sm" variant="secondary">
+                    {t('rinkSchedule.previewOpen')}
+                  </Button>
+                </Link>
+              </div>
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -387,13 +446,6 @@ export default function RinkSchedulePage() {
         <CardContent>
           <form onSubmit={handleSubmit} className="grid gap-3 sm:grid-cols-4">
             {error && <p className="text-status-danger text-sm sm:col-span-4">{error}</p>}
-            {!error && conflict && (
-              <p className="text-status-warning text-sm sm:col-span-4">
-                {conflict.ownerId
-                  ? t('rinkSchedule.conflictNotice', { label: conflict.label })
-                  : t('rinkSchedule.conflictNoticeBooking')}
-              </p>
-            )}
             <div>
               <Label className="text-white">{t('admin.rink')}</Label>
               <select value={rinkId} onChange={(e) => setRinkId(e.target.value)} className="w-full bg-background-dark border border-border text-white rounded-md px-3 py-2">
@@ -402,14 +454,13 @@ export default function RinkSchedulePage() {
                 ))}
               </select>
             </div>
-            <div>
-              <Label className="text-white">{t('admin.zone')}</Label>
-              <select value={zoneId} onChange={(e) => setZoneId(e.target.value)} className="w-full bg-background-dark border border-border text-white rounded-md px-3 py-2">
-                {zonesForRink.map((z) => (
-                  <option key={z.id} value={z.id} className="bg-background-dark text-white">{localizedName(z, i18n.language)}</option>
-                ))}
-              </select>
-            </div>
+            {/* Zone picker deliberately hidden, not removed — a club asked to
+                stop choosing a specific half/third split here at all and
+                instead note that themselves in the team-name text; every new
+                entry now always books the rink's own 'full' zone (see the
+                zonesForRink effect below). The underlying Zone data/logic is
+                untouched, so this can be turned back on later with just a UI
+                change if a club wants it again. */}
             <div className="sm:col-span-2">
               <Label className="text-white">{t('rinkSchedule.teamName')}</Label>
               <Input
@@ -446,6 +497,23 @@ export default function RinkSchedulePage() {
               <RoomPrefixInput prefix={t('rinkSchedule.awayRoom')} value={awayRoom} onChange={setAwayRoom} placeholder={t('rinkSchedule.awayRoomPlaceholder')} />
             </div>
 
+            <div className="sm:col-span-4 border-t border-border pt-3">
+              <label className="flex items-center gap-2 text-white text-sm cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isInformational}
+                  onChange={(e) => {
+                    setIsInformational(e.target.checked)
+                    if (e.target.checked) setRepeat(false)
+                  }}
+                  className="h-4 w-4"
+                />
+                {t('rinkSchedule.informationalEvent')}
+              </label>
+              <p className="text-text-muted text-xs mt-1 max-w-md">{t('rinkSchedule.informationalEventHint')}</p>
+            </div>
+
+            {!isInformational && (
             <div className="sm:col-span-4 border-t border-border pt-3">
               <label className="flex items-center gap-2 text-white text-sm cursor-pointer">
                 <input type="checkbox" checked={repeat} onChange={(e) => setRepeat(e.target.checked)} className="h-4 w-4" />
@@ -510,6 +578,7 @@ export default function RinkSchedulePage() {
                 </div>
               )}
             </div>
+            )}
 
             <div className="sm:col-span-4">
               <Button type="submit" disabled={creating} className="bg-primary hover:bg-primary-gold text-primary-foreground">
@@ -602,6 +671,7 @@ export default function RinkSchedulePage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-text-muted border-b border-border">
+                    <th className="py-2 pr-3">{t('rinkSchedule.day')}</th>
                     <th className="py-2 pr-3">{t('common.date')}</th>
                     <th className="py-2 pr-3">{t('common.time')}</th>
                     <th className="py-2 pr-3">{t('admin.rink')}</th>
@@ -616,14 +686,44 @@ export default function RinkSchedulePage() {
                   {scheduleRows.map(({ key, entry, occurrence }) => {
                     const isSeries = !!entry.seriesId
                     if (!occurrence) {
+                      // An isInformational entry always lands here (it never
+                      // has a real occurrence to show in the first place —
+                      // see fetchRinkScheduleOccurrences), unlike every other
+                      // zero-occurrence case below it, which means "this
+                      // entry's booking is gone" — so its own stored date/
+                      // time/rink/zone are shown as real data, not a "no
+                      // occurrences" placeholder, with a small badge marking
+                      // it as not a real ice reservation.
+                      if (entry.isInformational) {
+                        return (
+                          <tr key={key} className="border-b border-border">
+                            <td className="py-2 pr-3">{dayName(entry.date)}</td>
+                            <td className="py-2 pr-3 mono">{formatDMY(entry.date)}</td>
+                            <td className="py-2 pr-3 mono text-primary">{entry.startTime}</td>
+                            <td className="py-2 pr-3">{rinkNameById.get(entry.rinkId) ?? entry.rinkId}</td>
+                            <td className="py-2 pr-3">{zoneNameById.get(entry.zoneId) ?? entry.zoneId}</td>
+                            <td className="py-2 pr-3 text-white">
+                              {entry.teamName}
+                              <span className="ml-2 text-primary text-xs whitespace-nowrap">({t('rinkSchedule.informationalBadge')})</span>
+                            </td>
+                            <td className="py-2 pr-3 text-text-secondary">{entry.room ?? '—'}</td>
+                            <td className="py-2 pr-3 text-text-secondary">{entry.awayRoom ?? '—'}</td>
+                            <td className="py-2 pr-3">
+                              <Button size="sm" variant="destructive" className={actionBtnClass} disabled={busyId === entry.id} onClick={() => handleDelete(entry)}>
+                                {t('common.delete')}
+                              </Button>
+                            </td>
+                          </tr>
+                        )
+                      }
                       return (
                         <tr key={key} className="border-b border-border">
-                          <td className="py-2 pr-3 mono text-text-muted" colSpan={4}>{t('rinkSchedule.noOccurrences')}</td>
+                          <td className="py-2 pr-3 mono text-text-muted" colSpan={5}>{t('rinkSchedule.noOccurrences')}</td>
                           <td className="py-2 pr-3 text-white">{entry.teamName}</td>
                           <td className="py-2 pr-3 text-text-secondary">{entry.room ?? '—'}</td>
                           <td className="py-2 pr-3 text-text-secondary">{entry.awayRoom ?? '—'}</td>
                           <td className="py-2 pr-3">
-                            <Button size="sm" variant="destructive" disabled={busyId === entry.id} onClick={() => handleDelete(entry)}>
+                            <Button size="sm" variant="destructive" className={actionBtnClass} disabled={busyId === entry.id} onClick={() => handleDelete(entry)}>
                               {t('common.delete')}
                             </Button>
                           </td>
@@ -634,6 +734,7 @@ export default function RinkSchedulePage() {
                     const awayRoomValue = entry.occurrenceAwayRooms?.[occurrence.id] ?? entry.awayRoom
                     return (
                       <tr key={key} className="border-b border-border">
+                        <td className="py-2 pr-3">{dayName(occurrence.date)}</td>
                         <td className="py-2 pr-3 mono">{formatDMY(occurrence.date)}{isSeries ? ` (${t('rinkSchedule.recurring')})` : ''}</td>
                         <td className="py-2 pr-3 mono text-primary">{occurrence.startTime}</td>
                         <td className="py-2 pr-3">{rinkNameById.get(occurrence.rinkId) ?? occurrence.rinkId}</td>
@@ -642,10 +743,11 @@ export default function RinkSchedulePage() {
                         <td className="py-2 pr-3 text-text-secondary">{room ?? '—'}</td>
                         <td className="py-2 pr-3 text-text-secondary">{awayRoomValue ?? '—'}</td>
                         <td className="py-2 pr-3">
-                          <div className="flex flex-wrap gap-2">
+                          <div className="flex flex-nowrap gap-1">
                             <Button
                               size="sm"
                               variant="outline"
+                              className={actionBtnClass}
                               disabled={busyId === occurrence.id}
                               onClick={() => setEditing({ entry, occurrence })}
                             >
@@ -655,6 +757,7 @@ export default function RinkSchedulePage() {
                               <Button
                                 size="sm"
                                 variant="outline"
+                                className={actionBtnClass}
                                 disabled={busyId === entry.id}
                                 onClick={() => handleStartRepeat(entry)}
                               >
@@ -666,17 +769,29 @@ export default function RinkSchedulePage() {
                                 <Button
                                   size="sm"
                                   variant="destructive"
+                                  className={actionBtnClass}
                                   disabled={busyId === occurrence.id}
                                   onClick={() => handleCancelOccurrence(occurrence)}
                                 >
                                   {t('rinkSchedule.cancelOccurrence')}
                                 </Button>
-                                <Button size="sm" variant="destructive" disabled={busyId === entry.id} onClick={() => handleDelete(entry)}>
+                                <Button size="sm" variant="destructive" className={actionBtnClass} disabled={busyId === entry.id} onClick={() => handleDelete(entry)}>
                                   {t('rinkSchedule.deleteSeries')}
                                 </Button>
+                                {entry.repeatForever && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className={actionBtnClass}
+                                    disabled={busyId === entry.id}
+                                    onClick={() => setConvertingEntry(entry)}
+                                  >
+                                    {t('rinkSchedule.convertToFixedCount')}
+                                  </Button>
+                                )}
                               </>
                             ) : (
-                              <Button size="sm" variant="destructive" disabled={busyId === entry.id} onClick={() => handleDelete(entry)}>
+                              <Button size="sm" variant="destructive" className={actionBtnClass} disabled={busyId === entry.id} onClick={() => handleDelete(entry)}>
                                 {t('common.delete')}
                               </Button>
                             )}
@@ -694,7 +809,6 @@ export default function RinkSchedulePage() {
 
       {editing && club && (
         <RinkScheduleEditModal
-          clubId={club.id}
           timezone={club.timezone}
           rinks={activeRinks}
           zones={zones}
@@ -702,9 +816,25 @@ export default function RinkSchedulePage() {
           occurrence={editing.occurrence}
           currentRoom={editing.entry.occurrenceRooms?.[editing.occurrence.id] ?? editing.entry.room}
           currentAwayRoom={editing.entry.occurrenceAwayRooms?.[editing.occurrence.id] ?? editing.entry.awayRoom}
-          canReplaceReservations={canReplaceReservations}
           isOpen={!!editing}
           onClose={() => setEditing(null)}
+          onSaved={refresh}
+        />
+      )}
+
+      {pendingConflict && (
+        <RinkScheduleConflictModal
+          conflicts={pendingConflict.conflicts}
+          onResolve={handleConflictResolve}
+          onCancel={handleConflictCancel}
+        />
+      )}
+
+      {convertingEntry && club && (
+        <RinkScheduleForeverConversionModal
+          timezone={club.timezone}
+          entry={convertingEntry}
+          onClose={() => setConvertingEntry(null)}
           onSaved={refresh}
         />
       )}

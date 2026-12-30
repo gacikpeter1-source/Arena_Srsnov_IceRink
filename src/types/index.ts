@@ -16,6 +16,22 @@ export interface Club {
   }
   timezone: string
   paymentsEnabled: boolean
+  // Phone number used by the public "free ice list" page's SMS reservation
+  // button (src/pages/FreeIceListPage.tsx) — set by an owner/assistant from
+  // Administration → QR kódy (AdminQrPanel.tsx), deliberately separate from
+  // contact.phone (that's the general club contact number shown in the
+  // header's "Contact us" popup; this one may need to be different, e.g. a
+  // dedicated booking line). Unset = the SMS option shows as unavailable
+  // rather than falling back to contact.phone.
+  freeIceSmsPhone?: string
+  // Stripe Connect connected account ID (acct_...) for this club — set by
+  // stripeConnectCallback (functions/src/index.ts) once an owner/
+  // superadmin completes the "Pripojiť Stripe účet" OAuth flow from
+  // AdminClubSettingsPanel.tsx. Unset means the club hasn't connected a
+  // Stripe account yet, so any payment-taking feature (ticket purchases)
+  // has nowhere to route money and should show as unavailable rather than
+  // falling back to the platform's own account.
+  stripeAccountId?: string
   // Links to sibling club services shown as cards on the hub home screen.
   // Unset until those apps are actually live — the card then shows as
   // "coming soon" instead of a dead link.
@@ -33,7 +49,81 @@ export interface Club {
     treningy?: ClubEntitlement
     turnaje?: ClubEntitlement
   }
+  // Loyalty program, Fáza 2 — one key per domain (`arena` only for now;
+  // `cafe` is a planned future key once the café's own MK-soft
+  // integration lands, see CLAUDE.md's loyalty-program notes). Written
+  // by an owner/superadmin via AdminClubSettingsPanel-style UI; read
+  // publicly since the booking/checkout flow needs it with no login.
+  loyalty?: {
+    arena?: LoyaltyDomainConfig
+  }
   createdAt: Date
+}
+
+// A time-of-week window where points earn at a multiple of the normal
+// rate (e.g. "happy hour"). `daysOfWeek` uses JS `Date.getDay()` indices
+// (0 = Sunday); `startTime`/`endTime` are club-local "HH:mm" — resolved
+// against the booking/checkout's own wall-clock time, same as every
+// other time-of-day field in this app (no UTC conversion needed since
+// it's compared to a local clock, not stored as an instant).
+export interface HappyHourRule {
+  daysOfWeek: number[]
+  startTime: string
+  endTime: string
+  multiplier: number
+}
+
+// Fáza 3B — how `loyaltyPoints.arena` can be redeemed at the point of
+// buying entrance tickets (either a credit-backed draw or a card
+// checkout — see CLAUDE.md's "Fáza 3B" note). Both modes can be
+// configured and active at once; which one (if either) applies to a
+// given purchase is always the CUSTOMER's choice, never the owner
+// picking a single club-wide mode — so unlike `happyHours` below, there
+// is no third "which mode is active" switch here. Replaces an earlier,
+// never-wired `discountMode: 'wholePurchase' | 'perTicket'` field from
+// this type's first draft, superseded once the actual redemption design
+// was agreed (nothing ever read or wrote that field).
+export interface LoyaltyDomainConfig {
+  happyHours?: HappyHourRule[]
+  // Flat earning rate for a staff-entered cash-ticket sale at the
+  // "Digitálna pokladňa" cash register (DigitalCashRegisterPage.tsx) —
+  // the cashier only ever types a ticket COUNT there (no product/price
+  // picker), so this is a single club-wide "points per ticket" rate
+  // rather than per-KioskVariant earning (that's the separate, still-
+  // unbuilt online-kiosk-purchase earning piece, Fáza 3A). Unset/0 means
+  // the cash register's "Pripísať body za vstupenky" action is disabled
+  // until an owner configures it. Distinct from redemptionFixed below,
+  // which prices a point *redemption*, not an *earning* rate — same
+  // shape, opposite direction, so kept as its own field rather than
+  // reused.
+  earnPointsPerTicket?: number
+  // "N points = 1 free ticket" — a customer redeeming `pointsPerTicket`
+  // points makes exactly one ticket in a multi-ticket purchase free; they
+  // choose how many of the tickets they're buying to cover this way (up
+  // to how many points they have and how many tickets they're buying).
+  redemptionFixed?: { pointsPerTicket: number }
+  // A curated list of discount tiers the owner defines directly, e.g.
+  // [{percent: 10, points: 10}, {percent: 50, points: 80}] — the customer
+  // picks exactly ONE tier per purchase (never combines/multiplies them),
+  // getting that tier's `percent` off the whole purchase total for that
+  // tier's `points`. Replaces an earlier "fixed block, repeatable N
+  // times" design (`pointsPerBlock`/`percentPerBlock`) the owner found
+  // confusing to reason about — a club wants to hand-pick its own
+  // specific offers (e.g. "10% for 10 points" and "50% for 80 points"
+  // need not sit on the same linear scale at all), not have the app
+  // compute them from one ratio.
+  redemptionPercentTiers?: { percent: number; points: number }[]
+  // Independent on/off switches per redemption mode, kept separate from
+  // the config values above — an owner can flip one off (e.g. a limited-
+  // time promo ended) without clearing pointsPerTicket/percentTiers, then
+  // flip it back on later with one tap instead of re-typing everything.
+  // Keyed by mode so a future third redemption mode just adds its own key
+  // here rather than needing a new field. Missing/unset reads as ON, not
+  // off — a club that configured one of these modes before this toggle
+  // existed must keep working exactly as before until the owner
+  // explicitly turns it off, same "don't silently change already-live
+  // behavior" stance `breakMinutes`'s own default already takes.
+  redemptionEnabled?: { fixed?: boolean; percent?: boolean }
 }
 
 // One module's on/off state. `enabled: false` (or the key missing
@@ -166,6 +256,16 @@ export interface Payment {
   currency: string
   status: 'unpaid' | 'paid'
   paidAt?: Date
+  // Set once createTicketCheckoutSession (functions/src/payments.ts) has
+  // created the Stripe Checkout Session this payment will arrive through
+  // — written back via the Admin SDK right after creation, purely so the
+  // record traces back to something visible in the club's own Stripe
+  // Dashboard. Never read by the app itself.
+  checkoutSessionId?: string
+  // Set by stripeWebhook (functions/src/payments.ts) once payment.status
+  // flips to 'paid' — the actual PaymentIntent id Stripe processed the
+  // charge under, same "traceable in the Dashboard" reasoning.
+  paymentIntentId?: string
 }
 
 export interface Booking {
@@ -311,6 +411,22 @@ export interface RinkScheduleEntry {
   // that job knows the interval between occurrences.
   repeatForever?: boolean
   frequency?: SeriesFrequency
+  // A one-off entry created deliberately WITHOUT a real Booking behind it
+  // — staff explicitly chose to write it into the schedule at its exact
+  // day/time even though the ice is already occupied (another entry, or
+  // every zone on that rink already taken), per an explicit "informatívna
+  // udalosť" request. Neither `bookingId` nor `seriesId` is ever set on
+  // an entry like this — fetchRinkScheduleOccurrences then has nothing to
+  // fetch, so `date`/`startTime`/`durationMinutes`/`rinkId`/`zoneId` above
+  // (normally just "how the entry was first set up," stale the moment a
+  // real occurrence is edited — see fetchRinkScheduleOccurrences' own doc
+  // comment) are the entry's ONLY source of truth here, and stay that way
+  // forever since there's no occurrence to edit independently of them.
+  // Deliberately NOT supported as a recurring series in this first pass —
+  // a genuinely informational series would need its own, parallel way to
+  // compute/edit individual occurrences (no Booking docs to derive them
+  // from at all), a bigger piece of design left for later if asked for.
+  isInformational?: boolean
   createdAt: Date
 }
 
@@ -361,6 +477,155 @@ export interface FreeIceSlot {
   seriesId?: string
 }
 
+// A staff-created QR code that opens the phone's own dialer with a number
+// prefilled (a `tel:` URI, see lib/qrcode.ts) rather than any app URL —
+// AdminQrPanel.tsx's "QR kód na telefonické číslo" section. A club can
+// create more than one (e.g. a different number per purpose — ice
+// rentals, reception) and independently mark any subset of them to also
+// appear on the striedačka TV board's footer (`showOnStriedacka`);
+// RinkScheduleAlternatingBoardPage.tsx renders one small QR block per
+// entry currently marked true, reading straight off this collection
+// rather than a copy, same "no second source of truth" principle this
+// app's other staff-curated listings (e.g. FreeIceSlot above) follow.
+export interface PhoneQrCode {
+  id: string
+  clubId: string
+  label: string
+  phone: string
+  showOnStriedacka: boolean
+  createdBy: string
+  createdByName: string
+  createdAt: Date
+}
+
+// A short-lived QR an owner/superadmin can generate (AdminQrPanel.tsx)
+// purely to exercise the physical ESP32 turnstile gate end to end
+// (gateScanCheckIn, functions/src/gate.ts) without a real purchase or
+// registration first. Unlike every real ticket/voucher/order type this
+// app's gate already recognizes, scanning one of these NEVER marks it
+// "used" — gateScanCheckIn's own branch for this collection is a plain
+// read-and-compare, not a transaction that flips a status field — so the
+// same code can be rescanned over and over while testing wiring/hardware.
+// `expiresAt` keeps an old one from lingering as a permanent backdoor
+// once testing is done; the owner can also just delete it outright.
+export interface GateTestCode {
+  id: string
+  clubId: string
+  token: string
+  label?: string
+  createdBy: string
+  createdByName: string
+  createdAt: Date
+  expiresAt: Date
+}
+
+// A priced variant of a KioskProduct below (e.g. "Dospelí"/"Dieťa"/"S
+// voucherom" for "Verejné korčuľovanie") — `id` is a stable per-variant key
+// (not a Firestore doc id of its own; variants live inline on their
+// product doc) so a KioskOrderLine can reference exactly which variant was
+// bought even after the product's other variants are edited/reordered.
+export interface KioskVariant {
+  id: string
+  name: string
+  price: number
+  // Loyalty program, Fáza 2 — both optional, unset reads as 0/"no
+  // redemption rule" so an existing variant stays inert until an owner
+  // explicitly sets these. `loyaltyPointsEarned` is awarded once per
+  // purchase of this variant (not per euro spent — matches the explicit
+  // "kávu = +1 bod" flat-rate model this was designed around, see
+  // CLAUDE.md), scaled by the active happy-hour multiplier if any.
+  // `loyaltyPointsPer10Percent` is how many points a customer spends for
+  // each 10% off this variant's price — a 100%-off case ("free entry for
+  // N points") is just this rule's own ×10 multiple, no separate field.
+  loyaltyPointsEarned?: number
+  loyaltyPointsPer10Percent?: number
+}
+
+// Self-service ticket catalog for the entrance kiosk tablet (see CLAUDE.md
+// — a touch kiosk, one square tile per product, tap-to-pick-a-variant then
+// quantity, card payment via a connected Stripe reader). Plain CRUD, no
+// translations field (unlike Zone/Rink) — the kiosk is a fixed physical
+// device at the venue, not something a visitor picks a language for, same
+// "fixed kiosk copy" reasoning the TV boards' own Slovak-only strings
+// already use elsewhere in this app.
+export interface KioskProduct {
+  id: string
+  clubId: string
+  name: string
+  // Product photo shown on the kiosk tile in place of the generic ticket
+  // icon (KioskPage.tsx/KioskItemBuyPage.tsx) — a Firebase Storage download
+  // URL, set via AdminKioskPage.tsx's image upload. Unset means "no photo
+  // yet", not a broken link — every display site falls back to the icon.
+  imageUrl?: string
+  // Whether buying ANY variant of this product entitles the customer to
+  // physical entry through the ESP32 turnstile gate (gateScanCheckIn,
+  // functions/src/gate.ts) — e.g. "Verejné korčuľovanie"/"Kurz
+  // korčuľovania" should be true, while merchandise/concessions ("Čaj",
+  // "Šiltovka", "Puk") must stay false. Missing/false is the safe default
+  // (a product predating this field, or one an owner hasn't explicitly
+  // marked, never opens the gate) — found necessary when a real test scan
+  // of a plain kiosk purchase (a cup of tea) opened the gate exactly like
+  // a real admission ticket would, since nothing anywhere previously
+  // distinguished "this purchase includes entry" from "this purchase is
+  // just a product". Snapshotted onto both KioskOrderLine (at cart-build
+  // time, client-side, same trust level as every other order-line field
+  // already is — see createKioskOrder) and CreditVoucher (server-side, at
+  // voucher-creation time — see findKioskVariant/createVoucherDocsInTx in
+  // functions/src/loyalty.ts) so the gate never has to re-derive it from
+  // a possibly-since-changed catalog.
+  grantsEntry?: boolean
+  variants: KioskVariant[]
+  active: boolean
+  sortOrder: number
+  createdBy: string
+  createdByName: string
+  createdAt: Date
+}
+
+export interface KioskOrderLine {
+  productId: string
+  productName: string
+  variantId: string
+  variantName: string
+  unitPrice: number
+  qty: number
+  // Snapshotted from KioskProduct.grantsEntry when the line is added to
+  // the cart (KioskPage.tsx) — see that field's own doc comment. Missing
+  // (an order predating this field) reads as false, same safe default.
+  grantsEntry?: boolean
+}
+
+// One kiosk purchase, possibly covering several different products/
+// variants at once (the "Zobraziť objednávku" cart) — created `pending`
+// by the kiosk itself before redirecting to Stripe Checkout, same
+// create-then-pay shape as a TrainingRegistration's own `payment` object;
+// only the Stripe webhook (functions/src/payments.ts) is ever allowed to
+// flip `status` to 'paid' (see firestore.rules — no client-writable path
+// for that field at all).
+export interface KioskOrder {
+  id: string
+  clubId: string
+  lines: KioskOrderLine[]
+  totalAmount: number
+  currency: 'EUR'
+  status: 'pending' | 'paid'
+  confirmationCode: string
+  cancellationToken: string
+  checkoutSessionId?: string
+  // The Checkout Session's own hosted-page URL, stored so a short redirect
+  // page (/kiosk/pay/:orderId, see KioskPayRedirectPage.tsx) can send a
+  // customer's phone there without the QR itself having to encode the full
+  // (very long, 200+ character) Stripe URL — a QR that dense turned out to
+  // be unreliable to scan at a normal on-screen kiosk size, same lesson
+  // already learned for the "striedačka" board's own QR (see CLAUDE.md).
+  checkoutUrl?: string
+  createdAt: Date
+  paidAt?: Date
+  checkedInAt?: Date
+  checkedInBy?: string
+  deliveryEmail?: string
+}
+
 // Role hierarchy (ice-rink admin duties only — see isTrainer below for the
 // separate, orthogonal training-reservations track):
 // - superadmin: full control, and the only role that can grant/revoke 'owner'
@@ -402,6 +667,252 @@ export interface StaffUser {
   // The generic self-signup (AdminSignupPage) never sets this field.
   pendingRole?: 'trainer'
   createdAt: Date
+}
+
+// ---------------------------------------------------------------------
+// Loyalty program, Fáza 1: customer accounts. A regular customer (never
+// the `staff` collection — a real login, but a fully separate identity
+// from staff/trainers; one Firebase Auth uid can hold a `staff` doc, a
+// `customers` doc, both, or neither) gets a real password-based account
+// so the app can recognize "this is the same person" across visits — see
+// CLAUDE.md's loyalty-program design notes. Deliberately opt-in: the
+// existing anonymous booking flow is unchanged for anyone who doesn't
+// register. `loyaltyPoints`/`credit` land in Fáza 2 — this phase only
+// builds the identity (account + QR) they'll attach to.
+export interface Customer {
+  uid: string
+  clubId: string
+  email: string
+  name: string
+  phone: string
+  // A short random number shown next to the QR as a manual-entry
+  // fallback (e.g. if a QR won't scan) — generated client-side with no
+  // uniqueness check against other customers, since `firestore.rules`
+  // only lets a customer read their OWN doc, so a collision-check query
+  // would always come back empty regardless of what already exists.
+  // Random-8-digit collision risk is negligible at this club's scale; if
+  // a real uniqueness guarantee is ever needed (e.g. a staff "find by
+  // number" tool), generate it server-side instead.
+  customerNumber: string
+  // Loyalty program, Fáza 2. Both unset until the customer's first
+  // transaction — not written at signup, so a Fáza 1 account (created
+  // before these fields existed) reads the same as a brand-new one.
+  // `loyaltyPoints` is a map (one key per domain — `arena` only for now,
+  // `cafe` planned later, see Club.loyalty's own doc comment) since a
+  // café balance and an Arena Sršňov balance are independent pools, never
+  // combined. `credit` stays a flat number — unlike points, credit is
+  // Arena-only by design (the café has no pre-paid wallet concept), so it
+  // never needed the same per-domain split.
+  //
+  // Neither field is ever writable directly by the owning client — see
+  // firestore.rules' `customers/{uid}` update rule, scoped to
+  // `['name', 'phone']` only. Every change goes through an Admin-SDK
+  // Cloud Function (functions/src/loyalty.ts) so a transaction is always
+  // logged (`loyaltyTransactions`) and a balance can never be forged by a
+  // crafted client write.
+  loyaltyPoints?: { arena?: number }
+  credit?: number
+  createdAt: Date
+  // ISO timestamp of when this account confirmed the registration-time
+  // consent notice (CustomerSignupPage.tsx — see PrivacyConsentField.tsx)
+  // — kept as proof the notice was actually shown and confirmed, not
+  // read back anywhere in the UI. Unset on an account created before
+  // this notice existed; nothing in this app currently re-prompts such
+  // an account to catch up.
+  termsAcceptedAt?: string
+}
+
+// Audit log entry for every loyalty balance change — written only by the
+// Admin-SDK functions in functions/src/loyalty.ts, never directly by a
+// client (see Customer.loyaltyPoints/credit's own doc comment). Also
+// what a "pripísať/uplatniť body" admin action and a "poslať body/kredit"
+// customer transfer both email a copy of to whoever's balance changed.
+export interface LoyaltyTransaction {
+  id: string
+  clubId: string
+  uid: string
+  domain: 'arena' | 'cafe'
+  type: 'earn' | 'redeem' | 'creditTopUp' | 'creditDraw' | 'transferIn' | 'transferOut'
+  // Points for 'earn'/'redeem'/'transferIn'/'transferOut' when the
+  // transfer moved points; EUR for 'creditTopUp'/'creditDraw' or a
+  // credit transfer. Always positive — `type` alone says the direction.
+  amount: number
+  // uid of the staff member who performed a staff-side action (earn,
+  // redeem, creditTopUp) — unset for a customer-initiated action
+  // (creditDraw, a transfer either direction).
+  staffUid?: string
+  // For a transfer, the uid on the other side of it — unset otherwise.
+  counterpartyUid?: string
+  createdAt: Date
+}
+
+// A real, scannable entrance ticket — either drawn from a customer's
+// pre-paid `credit` balance (see Customer.credit's own doc comment, Fáza
+// 3C) or bought by card (Fáza 3B, via createVoucherCheckoutSession/the
+// Stripe webhook) — either way the thing that actually expires and
+// either gets used or refunds whatever it cost (credit only; a card
+// charge is never auto-refunded on expiry, same as this app never
+// refunds any other unused paid ticket). Created only by
+// drawCreditVoucher or the Stripe webhook (both functions/src/loyalty.ts/
+// payments.ts) — one doc per ticket (a purchase of several tickets
+// creates several vouchers, each with its own QR), same "every ticket
+// its own code, no group QR" rule the training/kiosk entrance scanners
+// already enforce. `token` is
+// the QR's real secret (same shape/strength as every other emailed
+// cancel-link token in this app — see generateToken) — the doc id alone
+// is not enough to act on it. `kioskVariantId`/`productName`/
+// `variantName` tie a voucher back to the same priced ticket catalog the
+// entrance kiosk already uses (KioskVariant) so there's exactly one place
+// a ticket's price is ever set; the name fields are denormalized at draw
+// time purely for display, since a KioskProduct can be renamed/deleted
+// later without invalidating an already-drawn voucher's own record of
+// what it was for.
+export interface CreditVoucher {
+  id: string
+  clubId: string
+  // 'guest' for a ticket bought with no loyalty account at all (see
+  // VoucherOrder.guestEmail and createGuestVoucherCheckoutSession,
+  // functions/src/loyalty.ts) — a plain placeholder, never a real
+  // `customers/{uid}` doc, since there's no account to point at. Every
+  // place that derefs `uid` into a customer lookup (expireCreditVouchers'
+  // refund, point-earning) already tolerates a missing doc gracefully, so
+  // this needed no changes there.
+  uid: string
+  // The ticket's real catalog price, always — even one made free via
+  // `paidWithPoints` still records what it was actually worth, same
+  // "amount is the value, not what changed hands" convention a loyalty
+  // transaction's own `amount` already follows.
+  amount: number
+  kioskVariantId: string
+  productName: string
+  variantName: string
+  // Snapshotted server-side from KioskProduct.grantsEntry at the moment
+  // this voucher is created (findKioskVariant, functions/src/loyalty.ts)
+  // — see that field's own doc comment. Missing (a voucher predating this
+  // field) reads as false, same safe default.
+  grantsEntry?: boolean
+  token: string
+  status: 'active' | 'used' | 'expired'
+  // How this specific ticket was actually paid for — Fáza 3C only ever
+  // produced 'credit' vouchers (missing reads as 'credit' for one drawn
+  // before this field existed); Fáza 3B added 'card' (via
+  // createVoucherCheckoutSession/the Stripe webhook) and the points-only
+  // `paidWithPoints` case below, which can layer on top of EITHER.
+  paymentMethod?: 'credit' | 'card'
+  // True when this one ticket's `amount` was covered by a "fixed"
+  // points redemption (see LoyaltyDomainConfig.redemptionFixed) instead
+  // of credit/card — the credit/card charge for a draw with some free
+  // tickets only ever covers the non-free ones. A "percent" redemption
+  // instead discounts the whole purchase's total and never sets this.
+  paidWithPoints?: boolean
+  // Set once, by whichever path (staff QrScanPage.tsx, or the ESP32 gate
+  // via gateScanCheckIn) scans it first — see firestore.rules' own
+  // narrow staff-write rule for this pair, mirroring KioskOrder's
+  // identical checkedInAt/checkedInBy shape.
+  checkedInAt?: Date
+  checkedInBy?: string
+  expiresAt: Date
+  createdAt: Date
+  // Set only for a card-paid voucher (fulfillVoucherOrder, functions/src/
+  // loyalty.ts) — points back at the VoucherOrder that produced it, so
+  // KioskGuestTicketsPage.tsx (and, for a signed-in purchase, any future
+  // "show my tickets right after paying" screen) can find every voucher a
+  // single Stripe purchase produced via a plain public query
+  // (creditVouchers is already fully publicly readable — see
+  // firestore.rules), without needing to read the Admin-SDK-only
+  // VoucherOrder doc itself. Unset for a credit-drawn voucher, which
+  // already returns its own voucherIds synchronously to the caller with
+  // no polling needed.
+  voucherOrderId?: string
+}
+
+// A pending/paid card purchase of entrance vouchers — createVoucherCheckoutSession's
+// own doc (functions/src/loyalty.ts), the card-payment sibling of
+// drawCreditVoucher's direct credit path. Exists only because a Stripe
+// Checkout Session can't itself hold this much structured state (and a
+// webhook, the only thing allowed to ever mark it 'paid', needs a real
+// doc to re-read rather than trusting its own event payload) — compare
+// KioskOrder, which plays the exact same role for the kiosk's own
+// anonymous card purchases. Never read by the customer directly; purely
+// an internal handoff between the checkout-session creator and the
+// webhook that finishes the purchase.
+export interface VoucherOrder {
+  id: string
+  clubId: string
+  // 'guest' for a no-account purchase (createGuestVoucherCheckoutSession)
+  // — `guestEmail` below is the real delivery address in that case, since
+  // there's no `customers/{uid}` doc to read one back from.
+  uid: string
+  guestEmail?: string
+  kioskVariantId: string
+  productName: string
+  variantName: string
+  quantity: number
+  // The catalog price of ONE ticket — each resulting CreditVoucher's own
+  // `amount` (its real value) is always this, regardless of how the
+  // purchase as a whole was discounted.
+  unitPrice: number
+  // How many of `quantity` tickets a 'fixed' redemption makes free, or
+  // the discount 'percent' redemption knocks off `totalAmount` — mutually
+  // exclusive, see LoyaltyDomainConfig's own doc comment. Both unset
+  // means no redemption was applied to this purchase.
+  redemptionMode?: 'fixed' | 'percent'
+  pointsRedeemed?: number
+  freeTicketCount?: number
+  discountPercent?: number
+  // What's actually charged via Stripe — `quantity * price`, reduced by
+  // whichever redemption (if any) applied.
+  totalAmount: number
+  status: 'pending' | 'paid'
+  checkoutSessionId?: string
+  paymentIntentId?: string
+  createdAt: Date
+  paidAt?: Date
+}
+
+// The card-payment way to top up one's own `credit` balance directly (no
+// voucher/ticket involved at all) — "Kúpiť kredit kartou" under
+// "Digitálne a online služby" on MyAccountPage.tsx. Admin-SDK only, same
+// as VoucherOrder above: createCreditTopUpCheckoutSession
+// (functions/src/loyalty.ts) writes it, the Stripe webhook's matching
+// branch (functions/src/payments.ts) reads it back once payment
+// succeeds and calls fulfillCreditTopUpOrder to actually credit the
+// balance — never read by the client at all.
+export interface CreditTopUpOrder {
+  id: string
+  clubId: string
+  uid: string
+  amount: number
+  status: 'pending' | 'paid'
+  checkoutSessionId?: string
+  paymentIntentId?: string
+  createdAt: Date
+  paidAt?: Date
+}
+
+// A customer signup whose e-mail hasn't been verified yet — holds
+// everything `customerSignup` collected (name/phone/customerNumber) so
+// nothing is lost between "account created, verification e-mail sent"
+// and "link clicked". Deliberately NOT a `customers` doc: the real
+// customer record only comes into existence once verified (see
+// AuthContext's onAuthStateChanged, which finalizes this into a real
+// `Customer` doc — and deletes this one — the next time a verified
+// user signs in with no `customers/{uid}` doc yet). Auto-deleted, Auth
+// account included, after PENDING_CUSTOMER_SIGNUP_RETENTION_DAYS (7,
+// functions/src/index.ts) if still unverified by then — but left alone
+// if verified and just not yet finalized, since that's a real
+// soon-to-be customer, not an abandoned signup.
+export interface PendingCustomerSignup {
+  uid: string
+  clubId: string
+  email: string
+  name: string
+  phone: string
+  customerNumber: string
+  createdAt: Date
+  // Carried straight through to the real Customer doc once finalized —
+  // see Customer.termsAcceptedAt's own doc comment.
+  termsAcceptedAt: string
 }
 
 // ---------------------------------------------------------------------
@@ -461,12 +972,20 @@ export interface TrainingBundle {
   capacity: number | null
   confirmedCount: number // maintained atomically in a transaction
   cancellationCutoffHours: number
-  // Per-person price for one registration, set by the trainer at creation —
+  // Per-adult price for one registration, set by the trainer at creation —
   // see the "Subscription / paid add-on modules"-adjacent payment scaffold
   // note in CLAUDE.md. Unset = free. Only actually charged (payment written
   // onto the registration) once Club.paymentsEnabled is true — today that
   // flag stays off, so this is data ready for later, not an active price.
   price?: number
+  // Per-child price — unset means a child is charged the same as `price`
+  // (no distinction at all), additive to the plain single-price scaffold
+  // above rather than replacing it. See TrainingRegistration.childCount.
+  childPrice?: number
+  // A one-off promotional discount (0-100), e.g. a club running "50% off"
+  // for one specific course — applied to both `price` and `childPrice`
+  // alike at charge time (registerForBundle). Unset/0 = no discount.
+  discountPercent?: number
   createdAt: Date
 }
 
@@ -504,11 +1023,29 @@ export interface TrainingSession {
   // payroll-support record for the owner; unset = not yet confirmed
   // either way, not "trainer was absent".
   trainerPresentConfirmed?: boolean
-  // Per-person price for a standalone/series session, set by the trainer at
+  // Per-adult price for a standalone/series session, set by the trainer at
   // creation — see TrainingBundle.price for the full rationale (same
   // "ready but not active until Club.paymentsEnabled" scaffold).
   price?: number
+  // See TrainingBundle.childPrice.
+  childPrice?: number
+  // See TrainingBundle.discountPercent.
+  discountPercent?: number
   createdAt: Date
+}
+
+// One per attendeeCount on a registration — its own QR code, scannable and
+// checkable-in independently of the others in the same registration (e.g.
+// an adult's ticket and a child's ticket on the same family registration).
+// `label` reflects the adultCount/childCount split captured at registration
+// time (see TrainingRegistration.adultCount/childCount) — 'person' when no
+// split was collected (a free event, or a registration made before this
+// field existed). `id` is just an index unique within the registration
+// (stringified), not a secret — the cancellationToken already embedded in
+// the ticket's QR URL is what proves legitimate possession.
+export interface RegistrationTicket {
+  id: string
+  label: 'adult' | 'child' | 'person'
 }
 
 // A customer's (no-login) registration for one specific TrainingSession —
@@ -540,6 +1077,19 @@ export interface TrainingRegistration {
   // the trainer sees this participant's name and confirmationCode
   // together (not anonymized).
   attendance?: { checkedIn: boolean; checkedInAt?: Date; checkedInBy?: string }
+  // One ticket per attendeeCount, generated at registration time — see
+  // RegistrationTicket. Unset on a registration made before this feature
+  // existed; callers fall back to the whole-registration `attendance`
+  // field above in that case (see QrScanPage.tsx).
+  tickets?: RegistrationTicket[]
+  // Per-ticket check-in, keyed by RegistrationTicket.id — additive to
+  // `attendance` above, not a replacement: scanning one person's own QR
+  // marks just that entry here AND (if not already set) flips the
+  // whole-registration `attendance.checkedIn` too, so the existing
+  // roster/report views ("did this family show up") keep working
+  // unchanged while QR scanning becomes per-person. See
+  // markSessionTicketCheckIn in lib/training.ts.
+  ticketCheckIns?: Record<string, { checkedIn: boolean; checkedInAt?: Date; checkedInBy?: string }>
   // Captured from the registrant's browser at signup so a later automatic
   // waitlist promotion (no browser session to read from) still emails
   // them in their own language. Unset on registrations from before this
@@ -552,8 +1102,21 @@ export interface TrainingRegistration {
   // reserves/releases this many spots on the session's confirmedCount, not
   // always exactly 1 — see lib/training.ts.
   attendeeCount?: number
+  // The adult/child breakdown behind attendeeCount, only ever collected
+  // when the session has a price (see TrainingSession.price/childPrice) —
+  // a free event still just asks for a plain headcount, with no reason to
+  // tell adults and children apart. Unset on a registration made before
+  // this field existed, or on a free event: callers that need a number
+  // should treat the whole attendeeCount as "adult" in that case, since
+  // there's nothing to split. adultCount + childCount === attendeeCount
+  // whenever both are set.
+  adultCount?: number
+  childCount?: number
   // Set only when Club.paymentsEnabled is true and the session/bundle has
-  // a price — amount is price * attendeeCount. See TrainingBundle.price.
+  // a price — amount is (price * adultCount + childPrice * childCount),
+  // discounted by discountPercent if set, falling back to the simpler
+  // price * attendeeCount when adultCount/childCount aren't tracked (see
+  // registerForSession). See TrainingBundle.price.
   payment?: Payment
 
   createdAt: Date
@@ -582,10 +1145,22 @@ export interface TrainingBundleRegistration {
   pendingExpiresAt?: Date
   waitlistPosition?: number
   attendanceBySession?: Record<string, { checkedIn: boolean; checkedInAt?: Date; checkedInBy?: string }>
+  // See TrainingRegistration.tickets — same ticket identities (adult/child/
+  // person) are shared across every session in the bundle, since it's the
+  // same enrolled people throughout; only the check-in STATE is per
+  // session (below), matching attendanceBySession's own per-session shape.
+  tickets?: RegistrationTicket[]
+  // Per-ticket check-in, keyed by sessionId then RegistrationTicket.id —
+  // bundle sibling of TrainingRegistration.ticketCheckIns, additive to
+  // attendanceBySession the same way.
+  ticketCheckInsBySession?: Record<string, Record<string, { checkedIn: boolean; checkedInAt?: Date; checkedInBy?: string }>>
   // See TrainingRegistration.language.
   language?: SupportedLanguage
   // See TrainingRegistration.attendeeCount — same meaning, scoped to the bundle's own confirmedCount.
   attendeeCount?: number
+  // See TrainingRegistration.adultCount/childCount.
+  adultCount?: number
+  childCount?: number
   // See TrainingRegistration.payment.
   payment?: Payment
 

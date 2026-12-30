@@ -29,6 +29,25 @@ fresh, independent codebase, only conventions are reused.
 - PWA-ready from day one (manifest + service worker) for future 
   Capacitor wrap → App Store / Google Play
 
+**Fixed: a fresh/direct visit to any deep client-side route 404'd on
+Vercel.** The repo had no `vercel.json` at all, so Vercel's zero-config
+Vite deployment only serves a real static file (or 404s) for a path it
+doesn't recognize — a true cold request for, say, `/rozvrh/strieda`
+(scanning a QR code with no prior visit to the site, so no service
+worker yet installed to intercept the navigation and fall back to the
+cached app shell) never reaches React Router at all, since there's no
+`index.html` on disk at that path. Reported as a club-owned TV board's
+own footer QR code "not existing" on a phone that had never opened the
+site before — any never-before-visited route (confirmation/cancel
+links, every QR code in the app, a bookmarked admin page) was equally
+exposed, this was just the one someone happened to test cold. Fixed
+with a standard root `vercel.json` rewrite
+(`{"rewrites":[{"source":"/(.*)","destination":"/index.html"}]}`) —
+Vercel's rewrite rules only apply when no static file already matches
+the request path, so this doesn't shadow real assets
+(`manifest.webmanifest`, `sw.js`, icons, etc.), it only catches paths
+that only React Router knows how to handle.
+
 ## Key requirements
 - No login — booking form captures name + phone/email, returns a 
   confirmation code for self-service view/cancel
@@ -104,6 +123,34 @@ via `firebase functions:secrets:set SMTP_URI` / `MAIL_FROM` before
 `firebase deploy --only functions`. If a future deployment's extension
 install works fine, either approach is interchangeable — don't run
 both at once (double-send).
+
+**Training registration confirmation emails always deliver their ticket
+QR(s) as a PDF attachment, never as an inline `<img>`.** A paid (Stripe
+Connect) training/bundle registration's confirmation email always built
+its ticket QR codes as a real PDF attachment (`sendTicketConfirmationEmail`
+→ `buildTicketsPdfBase64`, `functions/src/payments.ts`, one PDF page per
+`RegistrationTicket` — see "Entrance QR-scan check-in" further down for
+what a ticket is) — a free (non-payment) registration used a different,
+older mechanism instead: `queueTrainingConfirmationEmail`/
+`queueBundleConfirmationEmail` (`src/lib/email.ts`) built the same QR
+codes as inline `data:` URI `<img>` tags directly in the HTML body. Several
+mobile mail clients (confirmed live: Gmail on iOS) silently strip or fail
+to render an inline image like that, leaving a blank box where the QR
+should be — the exact problem the paid flow's PDF attachment had already
+been built to avoid, just never extended to the free path. Fixed by
+routing the free path through the same server-side builder: a new public
+`sendTrainingConfirmationEmail` callable (`functions/src/payments.ts`,
+exported from `index.ts`) re-reads the registration and calls
+`sendTicketConfirmationEmail` directly (no Stripe/webhook involved) —
+`src/lib/trainingConfirmationEmail.ts` is the client-side wrapper, called
+from the three places a free registration goes `'confirmed'`
+(`TrainingRegistrationModal.tsx`'s instant-confirm, `TrainingConfirmPage.tsx`'s
+pending→confirmed link click, and `TrainingCancelPage.tsx`'s waitlist
+promotion) in place of the old inline-image queueing. The inline-image
+builder (`buildTicketQrBlocksHtml`) and the two functions that only ever
+called it were deleted from `src/lib/email.ts` as dead code — every other
+`queue*Email` function in that file (pending-confirm, waitlist,
+cancellation) never embedded a QR at all and is unaffected.
 
 ## QR codes
 Any active staff role (assistant/owner/superadmin — not `pending`) can
@@ -1070,8 +1117,23 @@ a "pay now" choice with no actual charge behind it would be misleading, so
 this stays a single-path flow (pay-at-the-door only, informally) until
 Stripe or similar is actually wired in.
 
-**Planned next**: an ESP32-driven electromagnetic door lock triggered by a
-valid scan — not built yet; this pass is the software check-in only.
+**Built: an ESP32-driven electromagnetic door lock/turnstile triggered by a
+valid scan.** `functions/src/gate.ts` is the read/consume half —
+`gateStatus` (polled every ~1s as `GET /gateStatus?clubId=<id>`, returns
+plain `"1"`/`"0"`) and `gateScanCheckIn` (polled-into by the ESP32's GM65
+barcode/QR module as `GET /gateScanCheckIn?data=<scanned text>&clubId=<id>`
+— the GM65 hands the ESP32 the raw decoded string off a customer's own
+ticket QR, no validation done on the device itself). This is now the
+*primary* entrance path; `QrScanPage.tsx`'s phone-camera flow (above) is
+kept as the manual fallback for when the turnstile hardware is down —
+`triggerGateOpen` (`src/lib/gate.ts`) writes the same `gateTriggers/{clubId}`
+doc a legitimate phone-scan check-in also fires, so either path opens the
+same physical gate. `gateScanCheckIn` recognizes a training-ticket URL
+(`/treningy/zrusit/:regId/:token?ticket=`, group QRs never allowed — every
+real ticket its own code, checked in exactly once) and a kiosk order's own
+URL (`/kiosk/vstup/:orderId/:token`, checked in as one whole unit). See the
+"Kredit → vstupenky" note under the Loyalty program section for the third
+URL shape this same function recognizes (a credit voucher).
 
 ## Tournaments
 A quick-planning tool for a trainer/assistant/owner/superadmin to
@@ -2445,6 +2507,28 @@ fixed-width column of its own.
 
 **Fixed: the table was grouped by entry, not truly sorted by date.** The table originally rendered one `<Fragment>` per entry (`visibleEntries.map(({ entry, occurrences }) => ...)`), so every occurrence of a given entry — including a recurring series spanning months — rendered as one contiguous block whenever that entry's turn came up. Since entries themselves are ordered by their own original creation-time date, a multi-month series "jumped ahead" of a chronologically-earlier one-off booking that happened to belong to a different entry — the table read as grouped-then-sorted, not truly sorted by date, which a club noticed live while reviewing the app. Fixed by flattening every entry's occurrences into one `scheduleRows` list up front (each row keeping its own `entry` reference for its action buttons) and sorting that flat list by date then time — the whole table is now one continuous timeline regardless of which entry or series a row belongs to. This also meant "Zmazať celú sériu" could no longer be a single row rendered once at the end of a series' block (there is no longer a "block") — it's now a button on every one of that series' own rows instead, alongside "Zrušiť tento termín", so each row stays fully self-contained.
 
+**Follow-up: a leading "Deň" column, and action buttons shrunk to fit one
+row.** Two things a club flagged from a real screenshot of this table: no
+day-of-week was shown at all (just the raw `d.m.yyyy` date), and the
+actions cell's 2-4 buttons (Upraviť/Opakovať/Zrušiť tento termín/Zmazať
+celú sériu) wrapped onto 2-3 lines per row since each was a full-size
+`sm` `Button` with a long label. A new leftmost "Deň" column
+(`dayName`, same `Intl.DateTimeFormat(i18n.language, { weekday: 'long' })`
+technique `FreeIceSlotsPage.tsx`'s own `dayName` already uses — a staff
+admin page follows the UI's language, unlike the TV boards' fixed-Slovak
+day names) now shows the localized weekday for every row (an
+`isInformational` entry, an entry with no live occurrences, and a normal
+occurrence row all needed their own cell added, plus the "no occurrences"
+placeholder row's `colSpan` bumped 4→5). Separately, a shared
+`actionBtnClass` (`h-7 px-2 text-xs`, replacing the default `sm` size's
+larger `h-9 px-3`) is now passed to every action button, and the two
+longest labels were shortened (`rinkSchedule.cancelOccurrence`: "Zrušiť
+tento termín" → "Zrušiť termín"; `deleteSeries`: "Zmazať celú sériu" →
+"Zmazať sériu") — both keys are only ever read in this one actions cell,
+so shortening them doesn't affect any other page. `common.edit`/
+`common.delete` were left as-is (already short, and reused everywhere
+else in the app).
+
 ### Editing and cancelling individual occurrences
 
 Originally `RinkSchedulePage.tsx` only supported create-or-delete-the-
@@ -2497,6 +2581,51 @@ entry.room`) everywhere a room is displayed — the admin table and
 (cancel old, create new) — the override is copied across to the new id
 and the stale old one is dropped, rather than being written once and
 going stale the first time that occurrence moves again.
+
+**Follow-up: a room typed into the per-occurrence edit had no way to
+become the series' own standing default, so it silently vanished for
+every other occurrence — including every future one a `repeatForever`
+entry auto-generates.** A real report: a club set a Šatňa for a weekly
+recurring course via the normal "Upraviť" edit on that day's occurrence —
+it showed correctly for that one date, but the very next week's
+occurrence (an entirely different, already-existing `Booking` doc in the
+series, never individually edited) showed none at all, and neither would
+any future date `topUpForeverRinkScheduleEntries`
+(`functions/src/index.ts`) later creates to keep the rolling window full
+— that job has no concept of per-occurrence room overrides at all, so a
+freshly-created occurrence's room always falls back to `entry.room`,
+which this edit path never touched. There was genuinely no way, after
+creation, to set/change that standing default at all —
+`rescheduleRinkScheduleEntry` (which does patch `room` directly) only
+ever applies to a *single*, non-recurring entry; a recurring one's only
+room-editing path was always `rescheduleRinkScheduleOccurrence`, which by
+design only ever writes that one occurrence's own override, precisely so
+a genuine one-off exception (per this section's own example) doesn't leak
+onto the rest of the series.
+
+Both needs are real and don't conflict, so `RinkScheduleEditModal.tsx`
+now covers both via one combined "Použiť názov aj šatňu pre celú sériu"
+checkbox (`applyToWholeSeries`), shown only for a `seriesId` entry —
+checked, it calls both the pre-existing `renameRinkScheduleEntrySeries`
+AND a new `updateRinkScheduleEntryDefaultRoom` (`lib/rinkSchedule.ts`,
+which plainly sets `entry.room`/`awayRoom`, `deleteField()` when
+cleared). This started as two separate checkboxes (one per field); per
+explicit feedback that reusing a recurring course's info across a whole
+series is one mental action, not two things to separately remember to
+tick, they were merged into one. Defaults to **checked** whenever
+editing a recurring entry — correcting a standing course's own
+name/room is the overwhelming common case a staff member reaches for
+this form to do; unchecking it is the escape hatch for a genuine
+single-day exception (a one-off name/room for just this date). Since
+the display-side lookup (`occurrenceRooms[id] ?? entry.room`) is read
+live, checking this box doesn't just fix *future* occurrences — it
+immediately corrects every other *already-existing* occurrence in the
+window that has no override of its own too, with no migration needed.
+`moveWholeSeriesTime` (date/time) stayed its own separate checkbox,
+unmerged — moving a time is a much rarer, more consequential action
+than correcting a name/room typo, with its own distinct precondition
+(`canShiftSeriesTime`, only shown when the occurrence's rink/zone/time
+actually changed).
 
 **Cancelling one occurrence** (`handleCancelOccurrence` in
 `RinkSchedulePage.tsx`, a direct `cancelBooking` call — the same "staff
@@ -2889,16 +3018,40 @@ exceptions was asked for, so neither was extended.
 scheduled Cloud Function (`onSchedule`, every 30 minutes — frequent
 enough that a finished occurrence disappears reasonably close to, not
 long after, its grace window) rather than a client-triggered job, since
-"delete once 2 hours old" has no natural event to hang off of. For each
+"delete once old" has no natural event to hang off of. For each
 `RinkScheduleEntry`: a single-occurrence entry (`bookingId` set) is
 deleted together with its one `Booking` once `startAtUtc + durationMinutes
-+ 2h` has passed (or immediately if the booking's already gone some other
-way — nothing left for the entry to point at either way); a recurring
-entry (`seriesId` set) has each of its own occurrences — every real
-`Booking` sharing that `seriesId`, all created up front by
-`createBookingSeries` with no "generate more later" job — aged out
-individually, and the entry doc itself is only deleted once *every*
-occurrence it ever had is gone. `startAtUtc` (stamped on every booking
++ RINK_SCHEDULE_CLEANUP_DELAY_HOURS` has passed (or immediately if the
+booking's already gone some other way — nothing left for the entry to
+point at either way); a recurring entry (`seriesId` set) has each of its
+own occurrences — every real `Booking` sharing that `seriesId`, all
+created up front by `createBookingSeries` with no "generate more later"
+job — aged out individually, and the entry doc itself is only deleted
+once *every* occurrence it ever had is gone.
+
+**Follow-up: the delay was originally a much more aggressive 2 hours
+("nepotrebuje tieto dáta") — now it's `DATA_RETENTION_DAYS * 24` (60
+days), the same window `cleanupOldBookings`/`cleanupOldFreeIceSlots`
+already use.** The 2-hour number was purely a database-hygiene choice,
+never a UI one — `RinkSchedulePage.tsx`'s own admin list already hides
+anything past `ADMIN_VISIBILITY_CUTOFF_HOURS` (1 hour, display-only, see
+the "Booking data retention" section below) regardless of whether the
+underlying doc still physically exists, so 2 hours vs. 60 days was never
+visible to staff either way. It WAS a real, previously-unnoticed problem
+for `sendMonthlyRinkUtilizationReport` (also below): that report only
+runs on the 1st of the following month, by which point a booking deleted
+after just 2 hours had already been gone for weeks — every one-off or
+bounded (non-`repeatForever`) rink-schedule entry was silently invisible
+to the monthly report the whole time, undercounting real ice usage.
+Reusing `DATA_RETENTION_DAYS` closes that gap — a rink-schedule booking
+now survives exactly as long as every other kind already did, long
+enough for the very next monthly report to see it, same safety margin
+that constant's own doc comment already explains. A `repeatForever`
+entry's own exclusion from this job's entry-doc-deletion logic is
+unaffected by this change and unrelated to the delay value itself — see
+that `continue` branch's own comment for why it has to stay excluded
+regardless (its occurrences are never all simultaneously gone, since
+`topUpForeverRinkScheduleEntries` keeps extending the series forever). `startAtUtc` (stamped on every booking
 since the cancellation-cutoff feature made it required) is what lets this
 job compute a real end instant without needing the club's `timezone` —
 same reason `firestore.rules`' own cutoff check doesn't need it either. A
@@ -2917,6 +3070,79 @@ booking id) are left as orphaned, harmless data rather than pruned —
 never read again once that booking id no longer resolves to anything,
 same "orphaned docs left in place, harmless" precedent this codebase
 already accepts elsewhere (e.g. old `divisionRules` docs).
+
+### Informational entries — a schedule entry with NO real ice reservation behind it
+
+A club asked for a way to write a planning note onto a day/time that's
+already fully occupied — e.g. a second team's own standing note next to a
+slot that already has every zone taken — without weakening the rule every
+other entry on this page still follows ("Every entry always blocks real
+ice", see the Fáza 1 section above). Per explicit product direction, this
+landed as a single opt-in checkbox on the create form rather than any
+change to existing behavior: `RinkScheduleEntry.isInformational` (`src/
+types/index.ts`) marks an entry created with **neither** `bookingId` nor
+`seriesId` — `createRinkScheduleEntry` (`lib/rinkSchedule.ts`), given
+`informational: true`, skips `createBooking` entirely and just writes the
+entry doc directly with whatever rink/zone/date/time/team/room values were
+typed, regardless of what else already occupies that slot.
+
+**One-off only, deliberately, for this first pass.** The "Opakovať túto
+rezerváciu" (repeat) checkbox is hidden entirely once "Informatívna
+udalosť" is checked (and checking the latter forces `repeat` back off) —
+a recurring informational series would need its own, parallel way to
+compute and edit individual occurrences, since the existing recurring
+machinery (`fetchRinkScheduleOccurrences`, `rescheduleRinkScheduleOccurrence`,
+per-occurrence room overrides, ...) all derive an occurrence's current
+date/time/rink/zone from a real `Booking` doc sharing a `seriesId` —
+an informational entry has no `Booking` at all for that to read. Left for
+a later pass if a club actually asks for it.
+
+**Display reuses an existing fallback path, not a new one.**
+`fetchRinkScheduleOccurrences` already returns `[]` for an entry with
+neither `bookingId` nor `seriesId` (previously only reachable when a
+single entry's one booking had been cancelled out from under it), and
+`RinkSchedulePage.tsx`'s `visibleEntries` computation already falls back
+to matching the entry's own stored `date`/`startTime`/`rinkId`/`teamName`
+against the active filters whenever an entry has zero live occurrences —
+both needed no changes at all. The one thing that did need a branch: that
+zero-occurrences table row used to always render a muted "Žiadne
+nadchádzajúce termíny" placeholder (correct for the cancelled-booking
+case, since there's genuinely nothing left to show), which would have
+been wrong for an informational entry — it always has real data, just
+never a `Booking` to read it from. `RinkSchedulePage.tsx` now checks
+`entry.isInformational` first and, when set, renders the entry's own
+fields as a normal-looking row (date/time/rink/zone/team/rooms) with a
+small "(informatívna)" badge next to the team name, and only a Delete
+button — no Edit/Opakovať/Zrušiť termín, since none of those operate on a
+real booking that doesn't exist here. Deleting one is a plain `deleteDoc`
+by construction (`deleteRinkScheduleEntry` already no-ops its
+booking-cancellation step when both fields are unset, needing no change),
+shown behind its own confirm message (`confirmDeleteInformational`) since
+the existing one wrongly says "this also cancels the ice reservation it
+created."
+
+**Conflict checking is skipped entirely for this one creation path** — no
+proactive `findOverlapConflict` call, no conflict banner, no replace-flow
+— exactly the point of the feature. `createRinkScheduleEntry` is also the
+one path on this page that neither throws nor can throw
+`SlotUnavailableError`, so `handleSubmit`'s existing conflict-replace
+branches simply aren't reached when `isInformational` is set.
+
+**Cleanup job extended to cover the one case it explicitly didn't
+before.** `cleanupFinishedRinkScheduleEntries` (`functions/src/
+index.ts`) used to end with "an entry with neither field set shouldn't
+exist — not this job's problem to fix" — true until this feature, which
+makes that case a deliberate, permanent one. Added a branch ahead of that
+comment: for an `isInformational` entry, compute its own end instant from
+`date`/`startTime`/`durationMinutes` via the same per-club timezone
+lookup (`makeTimezoneLookup`) and `zonedTimeToUtc` conversion the
+`FreeIceSlot` cleanup job already uses for the same "no `startAtUtc` to
+read, nothing to derive one from" reason, and delete the entry doc alone
+(no `Booking` to delete alongside it) once that's past the same
+`RINK_SCHEDULE_CLEANUP_DELAY_HOURS` grace window every other single-
+occurrence entry already gets — so an informational entry ages out of
+the schedule the same way a real one does, rather than silently
+accumulating forever as the one case this job used to shrug off.
 
 ### Tournament ↔ rink schedule conflicts
 
@@ -3042,6 +3268,143 @@ day-picker dots or the week-view `AvailabilityGrid` heatmap in this pass —
 those stay on the faster exact-match `lockedSlotsRange` check, since
 they're approximate at-a-glance indicators rather than what actually gates
 a real booking attempt.
+
+### Rink-schedule entries can now overlap freely — the conflict-replace flow above was removed from this one tool
+
+A club owner reported being unable to create a rink-schedule entry at
+all whenever its zone overlapped something already on the board (two
+teams' practices on the same half at once, logged as two separate
+entries) — exactly the protection the two sections above were built to
+provide, but for this one tool it got in the way more than it helped:
+staff running `/admin/rozvrh` know their own ice better than an
+automatic overlap check does, and want to log 4-5 entries onto the same
+rink/zone/time with zero friction, not a replace-or-decline prompt each
+time. Per explicit instruction, this is scoped to **only** rink-schedule
+entries — the public customer-facing `/book` flow's own double-booking
+protection (`BookingPage.tsx`/`BookingModal.tsx`, `computeOverlapBlockedKeys`)
+is completely untouched, and so is `TournamentDetailPage.tsx`'s own
+conflict-replace flow described above.
+
+`CreateBookingInput`/`CreateSeriesInput` (`src/lib/bookings.ts`) gained
+an `allowOverlap?: boolean` flag: inside `createBooking`'s transaction,
+an already-locked `slotLocks` doc only throws `SlotUnavailableError` when
+this flag is unset — set, the transaction still writes a real `Booking`
+and the same `slotLocks` doc (so the entry still shows on the TV board,
+exports, and utilization reports, and still counts as "taken" for
+anything that reads `slotLocks`/`fetchLockedSlots` afterwards), it just
+never excludes a second one. `createBookingSeries` threads the same flag
+straight through to its own `createBooking` call. Every call in
+`src/lib/rinkSchedule.ts` (all of `createRinkScheduleEntry`'s three
+paths, `rescheduleRinkScheduleEntry`, `rescheduleRinkScheduleOccurrence`,
+`rescheduleRinkScheduleEntrySeriesTime`, `startRinkScheduleEntryRepeat`)
+now passes `allowOverlap: true` — no other caller in the codebase sets
+it, so every other domain's protection is unchanged.
+
+Since `createRinkScheduleEntry`/`rescheduleRinkScheduleEntry`/
+`rescheduleRinkScheduleOccurrence` can no longer throw
+`SlotUnavailableError`, the proactive/reactive `findOverlapConflict`/
+`findSlotConflict`/`resolveSlotConflict` usage the two sections above
+describe for `RinkSchedulePage.tsx`'s create form and
+`RinkScheduleEditModal.tsx`'s edit/reschedule flow is gone — both now
+just call straight through and show a generic error only for a genuinely
+unexpected failure. `canReplaceReservations` (the assistant/owner/
+superadmin-only gate on offering to replace someone else's reservation)
+was removed from both files along with it, since there's no longer
+anything here to offer to replace. `RinkScheduleImportPanel.tsx`'s bulk
+Excel importer was already excluded from the conflict-replace flow
+(see "Deliberately out of scope for this pass" above) and needed no
+change — it still just fails a colliding row the same way it always did,
+which for this importer still means a genuine exact-slot collision
+against the same booking import template's own prior row, now simply
+rarer since the underlying entries it imports onto no longer block each
+other either. `findOverlapConflict`/`findSlotConflict`/`resolveSlotConflict`
+themselves are untouched and still live in `lib/rinkConflicts.ts` — they're
+still exactly what `TournamentDetailPage.tsx`'s own manual match form and
+`BookingModal.tsx`/`BookingPage.tsx` use, this change only removed their
+two call sites inside the rink-schedule tool.
+
+### Re-introducing a conflict CHOICE at creation time (not automatic blocking), plus converting a "donekonečna" series to a fixed count
+
+The section above removed automatic overlap blocking from this tool
+entirely, per explicit club request — staff can stack entries with zero
+friction, which is still exactly how it works today. But once the whole
+schedule was rebuilt as `repeatForever` series (see the club's own
+after-the-fact clarification earlier in this file about what the "demo"
+data actually was), two new, related problems surfaced: staff editing a
+wrong time/room/name, or adding a new event meant to supersede an old one,
+had no way to ask "should this replace what's already here?" — it would
+just silently stack forever; and there was no way to turn an already-
+`repeatForever` series into one with a known end once staff decided it
+shouldn't keep renewing automatically. Both are opt-in, staff-driven
+conveniences layered back on top of the zero-blocking behavior above —
+nothing here makes `createRinkScheduleEntry`/`allowOverlap` throw again.
+
+**Creation-time conflict choice.** `RinkSchedulePage.tsx`'s `handleSubmit`
+now runs `findConflicts` (local to that file — a plain client-side scan
+over the already-loaded `entries`/`occurrencesByEntry` state, not a new
+Firestore query, since this is a single-admin-at-a-time tool and that
+state is already kept fresh by `refresh()`) before ever calling
+`createRinkScheduleEntry`, matching only on exact rink/date/start-time —
+deliberately not zone, since every new entry already always targets the
+rink's own `'full'` zone (see the zone-picker-hidden note above) and this
+is meant to catch "is this time already spoken for," not re-litigate a
+zone split this tool no longer uses. Skipped entirely for an
+`isInformational` entry (no real occurrence to collide with in the first
+place). When one or more live occurrences already match, the form instead
+holds the pending `CreateRinkScheduleEntryInput` and shows
+`RinkScheduleConflictModal.tsx` with three choices, exactly per the club's
+own framing ("nahradiť jednorazovo alebo donekonečna"):
+- **Replace just this one occurrence** — cancels (`cancelBooking`) only
+  the conflicting occurrence(s) at that exact date/time, leaving the rest
+  of whatever series they belonged to untouched, then creates the new
+  entry.
+- **Replace permanently** — deletes the ENTIRE conflicting entry
+  (`deleteRinkScheduleEntry`, every occurrence, forever — the whole
+  series/single booking), then creates the new entry. Several conflicts
+  can belong to the same entry (rare, but possible after a prior
+  allow-overlap stack) — deduped to one `deleteRinkScheduleEntry` call per
+  distinct entry, not per occurrence.
+- **Add anyway (keep both)** — proceeds exactly as before this feature,
+  no cancellation at all.
+A fourth, implicit option (closing the dialog) cancels the whole create
+attempt with nothing written. `submitEntry` (the actual
+`createRinkScheduleEntry` call plus form-reset/`refresh()`) was factored
+out of `handleSubmit` specifically so both the no-conflict path and
+`handleConflictResolve` (after resolving/skipping the conflict) call the
+exact same creation logic.
+
+**Converting a `repeatForever` entry to a fixed count.**
+`convertForeverToBounded` (`lib/rinkSchedule.ts`) is the reverse direction
+of the existing `startRinkScheduleEntryRepeat` (single → bounded): it
+turns an already-`repeatForever` entry into a normal bounded series with a
+chosen count or end date, surfaced as a "Zmeniť na presný počet" button
+next to "Zmazať sériu" in `RinkSchedulePage.tsx`'s entries table (shown
+only when `entry.repeatForever` is true), opening
+`RinkScheduleForeverConversionModal.tsx`. Unlike
+`startRinkScheduleEntryRepeat`, every live occurrence here already shares
+one real `seriesId` (a `repeatForever` entry has always had one, just
+with no `bookingSeries` doc describing it) — so there's no booking to
+re-tag with a new id, only a `bookingSeries` doc to write retroactively,
+written at that SAME `seriesId` as its own Firestore document id (not a
+fresh one), so every already-existing booking's own `seriesId` field
+already points at it with nothing else needing to change. The target date
+list is computed from the EARLIEST currently-live occurrence, not the
+entry's own (stale — see `fetchRinkScheduleOccurrences`' own doc comment)
+`date` field, since a `repeatForever` entry's rolling window has
+typically moved well past its original start date by the time anyone
+converts it. Any live occurrence beyond the requested count/date is
+cancelled (the series is shrinking); any target date not yet covered by
+an existing occurrence is created the same skip-don't-fail way
+`createBookingSeries`/`startRinkScheduleEntryRepeat` already use
+elsewhere in this file (the series is growing — converting "donekonečna"
+to a LARGER fixed count than the current 8-occurrence window is just as
+valid as shrinking it). Clearing `repeatForever` on the entry doc is what
+actually stops `topUpForeverRinkScheduleEntries`
+(`functions/src/index.ts`, which only ever queries `repeatForever ==
+true`) from continuing to extend this series after the conversion — the
+frequency (daily/weekly) itself isn't offered as a choice in the modal,
+since it's already fixed by however the series was originally set up and
+this feature only changes WHEN it stops, not its interval.
 
 ### 'thirdsCombined' — two adjacent thirds booked as one zone
 
@@ -3563,6 +3926,281 @@ scheduled. `SLOT_MIN_HEIGHT_PX` stayed a bare 24px floor — just enough
 to keep a genuinely tiny (e.g. 15-minute) slot from vanishing, not to
 imply any particular duration.
 
+**A fixed rate-card + contact + self-QR footer, scoped to the
+striedačka board only.** A club wanted a standing price list (whole
+rink, half, edge third, middle third), a phone number, and a QR code
+visible on `/rozvrh/strieda` specifically — not `/rozvrh?display=tv`,
+which only ever shows the live schedule, never the free-ice board this
+footer's "čo najmenej zasahovať do zobrazenia rozvrhu A zobrazenia
+voľnej ľady" (interfere as little as possible with *both* displays)
+request is actually about. `RinkScheduleAlternatingBoardPage.tsx` gained
+a `shrink-0` footer row (`height: '9vh'`) as a third sibling in the
+page's outer flex column, alongside the existing header and the
+`flex-1` cycling-slides area — not an overlay on top of either slide,
+so it never obscures them, and shrinking the cycling area's own
+available height needed no changes on either child: `RinkScheduleTvGrid`'s
+measure-and-shrink pass and `FreeIceBoard`'s percentage-based sizing both
+already adapt to whatever vertical room is actually left.
+
+The four price rows (`PRICE_ROWS`) and the phone's fallback value are
+plain hardcoded Slovak strings in the component — same "fixed kiosk
+copy, not something a viewer picks a language for" reasoning every
+other TV-board string here already follows (day names, "Práve sa hrá",
+...), and there's no structured per-zone price field anywhere in this
+app's data model to read them from instead (see the payment-scaffold
+section) — this is a standing rate card, not per-slot `FreeIceSlot.note`
+copy. The phone number itself prefers `club.contact.phone` (already a
+real field, editable via the admin "Club settings" panel) over the
+hardcoded fallback, so a club updating their number there doesn't also
+need a code change here. The QR (`generateQrDataUrl`, same helper every
+other TV-board QR in this app uses) points at this exact page's own URL
+(`/rozvrh/strieda`) — a visitor can scan it to open the identical
+cycling board on their own phone, same "preview link to this screen"
+reasoning the tournament/rink-schedule TV boards' own corner QR codes
+already follow.
+
+**`RinkScheduleTvGrid.tsx`'s "Hala 1"/"Hala 2" rink-column heading grew
+three Tailwind steps** (`text-sm` → `text-xl`), per explicit request —
+shared by both `/rozvrh?display=tv` and this page, so it got bigger on
+both screens at once.
+
+**Follow-up: the phone number moved onto the same line as the price
+rows, instead of its own line below them.** The footer's price list and
+"Tel.: ..." line were originally two stacked elements (a `flex flex-wrap`
+row for `PRICE_ROWS`, a separate `<p>` underneath for the phone) — per
+explicit feedback that this read as two lines when one was wanted, the
+phone is now just one more `<span>` inside the same `flex flex-wrap`
+container the price rows already use, so it wraps onto the price rows'
+own line (or flows onto a second line only if the row genuinely doesn't
+fit, same as any other wrapped item) rather than always being forced
+onto its own row.
+
+**Follow-up: the footer row spans the full width and shrank vertically.**
+The text block only ever took as much horizontal room as its own content
+needed (left-aligned via plain `flex flex-wrap`), leaving a visibly empty
+gap between the price/phone text and the QR corner on a wide screen — per
+explicit feedback that the footer "takes up a lot of screen space" for
+that little text, `flex-1 justify-between` was added to the text
+container so its items (the four price rows + phone) spread evenly across
+the *entire* available width instead of bunching to the left. That freed
+enough visual room to go the other way on height: the row shrank from
+`9vh` to `6vh` (matching the header bar above it) while the text's own
+`clamp()` grew slightly (`0.6rem–0.95rem` → `0.75rem–1.15rem`) and the QR
+corner shrank to match (`clamp(48px,7vh,86px)` → `clamp(36px,5vh,56px)`)
+— net effect: bigger, more legible text in a noticeably smaller footer
+strip, leaving more vertical room for the two cycling slides above it.
+
+**Follow-up: the footer's own QR code was too small for a phone camera to
+actually decode — fixed without making it any bigger on screen.** A real
+phone struggled to scan the corner QR at its existing `clamp(36px,5vh,
+56px)` display size; per an explicit "nechcem aby zaberal viac miesta"
+constraint, the fix couldn't just enlarge it. What actually determines
+scannability at a fixed tiny display size is the QR's own module grid —
+fewer, coarser modules read far more reliably at a small physical size
+than many fine ones, regardless of the box's pixel dimensions. Two
+independent levers, both shrinking that grid for the same encoded
+intent:
+- **A new short alias route, `/s` → `/rozvrh/strieda`** (`App.tsx`), the
+  same fixed-alias pattern `/tv` → `/rozvrh?display=tv` already
+  established for this exact "one board, no per-instance code needed"
+  case — the QR now encodes `${origin}/s` instead of the much longer
+  `${origin}/rozvrh/strieda`, meaning less data to encode and so a
+  smaller QR version/module count for the same error tolerance.
+- **`generateQrDataUrl` (`lib/qrcode.ts`) gained an opt-in
+  `errorCorrectionLevel` parameter** (default untouched — every other
+  caller across the app, e.g. booking confirmation emails and the
+  tournament/admin QR panels, keeps the library's own default 'M', since
+  those are viewed closer up or printed larger and weren't the reported
+  problem) — only this striedačka corner QR passes `'L'` (lowest
+  redundancy), which lets the library pick a coarser module grid for the
+  same short string.
+- The `<img>` also gained `imageRendering: 'pixelated'` so the browser's
+  downscale from the generated 512px source to the tiny on-screen box
+  keeps each module's edges sharp rather than anti-aliased/blurred —
+  blurred edges are exactly what a camera's own decoder struggles with
+  most at a small physical size.
+
+**Follow-up: the QR code was removed from the footer entirely.** The
+module-grid shrink above (short `/s` alias, `errorCorrectionLevel: 'L'`,
+pixelated scaling) still wasn't enough — a real iPhone couldn't resolve
+it at the required on-screen size, and there was no more room to trade
+for a bigger box without giving back the "čo najmenej zasahovať"
+footprint this footer was built around in the first place. Per explicit
+direction, `qrDataUrl` and its generating effect were deleted from
+`RinkScheduleAlternatingBoardPage.tsx`, leaving the footer as just the
+price/phone text row (still spread full-width via the earlier
+`justify-between` fix). The `/s` alias route in `App.tsx` was left in
+place (harmless, nothing else references it) rather than removed, in
+case a different QR approach — a bigger dedicated screen, a printed
+sticker, anything not constrained to this exact footer's height — comes
+back later; `generateQrDataUrl`'s opt-in `errorCorrectionLevel` param in
+`lib/qrcode.ts` likewise stays as a generically useful addition to that
+shared helper even with no current caller passing it.
+
+**Follow-up: a different kind of QR brought back — "call this number"
+codes, managed in Administration, shown on the TV only when staff opt
+in.** The removed QR above encoded a full URL; per explicit request this
+is a smaller, deliberately different payload: a `tel:` URI, which a
+phone's camera opens straight into its dialer with the number prefilled
+(tap to call, no app/website involved) — and, being a far shorter
+string than any URL this app generates, needs a noticeably coarser QR
+module grid for the same error tolerance, which is exactly what makes it
+realistically scannable at this footer's small size where the earlier
+URL QR wasn't.
+
+`PhoneQrCode` (`src/types/index.ts`, `lib/phoneQrCodes.ts`) is a small
+new collection — plain CRUD, same shape as `FreeIceSlot`: no
+conflict-checking, no atomic transaction, nothing here reserves
+anything. A club can create more than one entry (e.g. a different
+number per purpose — ice rentals, reception), each independently
+toggled via its own `showOnStriedacka: boolean` checkbox. Managed from
+**Administration → QR kódy** (`AdminQrPanel.tsx`'s new fourth section,
+alongside the existing app/zone/slot QR tools, gated to the same
+`isStaffMember()` ice-rink-admin check as that whole panel — no
+`isTrainer()` branch, unlike the training domain's own QR tools
+elsewhere in this app) — a label + phone number form creates an entry,
+each rendered as its own `QrCodeDisplay` card (reused as-is, `value={
+'tel:' + phone}`) with a checkbox and a delete button.
+
+`RinkScheduleAlternatingBoardPage.tsx` polls `fetchPhoneQrCodes` on the
+same cadence as `freeSlots` (one combined `refresh()`, not a second
+interval) and filters client-side to `showOnStriedacka === true` — no
+composite Firestore index needed for this, same "multiple equality
+filters don't need one" precedent `cancelFreeIceSlotRepeat`'s own
+`clubId`+`seriesId` query already established in this codebase. Each
+checked entry's own QR data URL is regenerated only when the actual
+set of shown entries changes (a `phoneQrKey` content-fingerprint string
+used as the real effect dependency, not the array reference, which
+gets a new identity every poll regardless of whether anything
+changed) — `errorCorrectionLevel: 'L'` and `imageRendering: 'pixelated'`
+are reused from the earlier (now-removed) URL-QR attempt, same
+reasoning. The footer row switched from a fixed `height` to a
+`minHeight` specifically so it can grow just enough to fit however many
+checked entries exist (rendered as small QR+label blocks to the right
+of the price/phone text) while staying exactly as compact as before
+when none are checked — a club that never uses this feature sees no
+difference at all.
+
+`firestore.rules` opens `phoneQrCodes` to public read (the kiosk has no
+login) with writes restricted to `isStaffMember()`, matching
+`AdminQrPanel.tsx`'s own existing gating for every other QR tool on that
+page.
+
+### Free-ice list page + SMS/app reservation (SMS live, app path deferred)
+
+A third QR-reachable public surface for `FreeIceSlot` data, alongside the
+TV boards — `FreeIceListPage.tsx` (`/volny-lad`, short alias `/vl` same
+pattern as `/tv`/`/s`) is a plain mobile page listing every upcoming
+free-ice slot as "Deň · Čas / Zóna / Rezervovať" rows (`fetchUpcomingFreeIceSlots`,
+the same read `FreeIceBoard.tsx` already uses — no new data source), with
+the zone column prefixed by the rink's own name when the club runs more
+than one active rink (zone names aren't unique club-wide, same reasoning
+`lib/excel.ts`'s Rink+Zone resolution already documents). Tapping
+"Rezervovať" opens a small dialog rather than acting immediately, since
+there are two genuinely different reservation paths to choose between.
+
+**Only the SMS path is live; the "reserve via app" path is fully built
+but deliberately switched off**, per explicit product direction — this
+is a new, unproven customer flow, so it ships code-complete but inert
+until separately turned on. `FREE_ICE_RESERVE_VIA_APP_ENABLED` (a plain
+`false` constant local to `FreeIceListPage.tsx`) is the single switch —
+flipping it to `true` is the entire "turn it on later" step, no other
+code changes needed, since the button and its `/book?zone=&date=&time=`
+link (the same quick-registration URL shape `AdminQrPanel.tsx`'s own
+slot-QR tool already generates) are already fully implemented, just
+conditionally rendered.
+
+The SMS button needs a phone number to text — deliberately a new
+`Club.freeIceSmsPhone` field, NOT the existing `contact.phone` (the
+general club contact number shown in the header's "Contact us" popup),
+since a club may want a different line for this specific purpose. Set
+from a new fifth `AdminQrPanel.tsx` section (owner/assistant, same
+`clubs/{clubId}` update rule every other club-level field already uses —
+no `firestore.rules` change needed) rather than the general club-settings
+panel, since the user asked for it to live alongside this QR tool
+specifically. The dialog shows the SMS option as unavailable (not a
+broken button) when this field is unset — an unconfigured club simply
+hasn't turned the feature on yet, same "nothing is active by default"
+stance `Club.paymentsEnabled`/`entitlements` already take elsewhere.
+
+The SMS itself opens pre-filled (`sms:<phone>?body=...`/`&body=...`,
+browser-sniffed since iOS only accepts `&` as the separator even for the
+first query param while Android only accepts `?`) with the exact slot's
+date/time/zone spelled out in Slovak/English per the viewer's own
+language — the customer only has to tap send, not describe which slot
+they want.
+
+The same QR (encoding the short `/vl` alias, `errorCorrectionLevel: 'L'`
++ `imageRendering: pixelated`, identical reasoning to every other
+small-footer QR on this board) is shown in two places per explicit
+request: the new `AdminQrPanel.tsx` section (so staff can print/download
+it) and, unconditionally (there's only one such QR, unlike the
+toggle-per-entry `phoneQrCodes` tiles next to it), in
+`RinkScheduleAlternatingBoardPage.tsx`'s own footer.
+
+**Follow-up: a phone that had visited the site before showed a blank page
+for this brand-new route.** Real report: scanning the admin QR panel's
+`/vl` QR on an iPhone already running Chrome (which had an older service
+worker from a previous visit, before this feature deployed) showed the
+shared app header but nothing else — the URL stayed on `/vl`, meaning the
+redirect to `/volny-lad` never ran, because the OLD, still-active service
+worker intercepted that fresh navigation and served its own precached
+(pre-this-deploy) `index.html`/JS bundle, which simply has no `/vl` route
+at all. Safari on the same phone worked immediately, since it had never
+visited the site before and so had no stale service worker to get in the
+way — confirming this wasn't a bug in the new page itself. This is the
+same self-healing mechanism the "app never actually reloaded itself onto
+a new deploy" fix above already built (`registration.update()` polling +
+a `controllerchange` reload), just caught at its one real gap: that
+polling only ran every 60s via `setInterval`, so a device opening a fresh
+link right after a deploy could sit on the stale bundle for up to a full
+minute before the first check even fired — long enough that someone
+scanning a QR and seeing nothing would reasonably give up and close the
+tab before it self-corrected. `src/main.tsx` now also calls
+`registration.update()` once immediately in `onRegisteredSW`, in addition
+to keeping the 60s interval (still needed for an already-open, long-running
+tab, e.g. the kiosk TV boards) — shrinks the worst-case wait on a fresh
+visit down to roughly however long installing+activating the new worker
+actually takes (a few seconds), not a full minute.
+
+**Follow-up: a plain "Call" button sits right under "Poslať SMS".** Same
+`smsPhone` (`club.freeIceSmsPhone`) number, just a `tel:` link instead of
+an `sms:` one — opens the phone's dialer directly rather than the SMS
+composer. Shown/hidden under the exact same condition as the SMS button
+(both depend on `smsPhone` being set), so an unconfigured club still
+shows only the "not set up" fallback message, no dangling Call button
+with nothing to call.
+
+**Staff can preview the `/rozvrh?display=tv` board for a day other than
+today, read-only.** A club wanted to verify tomorrow's (or any future
+day's) board looks correct — every event scheduled, nothing missing —
+without waiting for that day to actually arrive. `useRinkScheduleBoardData`
+(`src/hooks/useRinkScheduleBoardData.ts`) gained an optional second
+`previewDate` (`yyyy-mm-dd`) parameter: when set, it fetches that date's
+bookings/matches instead of the real today's, and forces `nowMin` to `-1`
+whenever the previewed date isn't the real current date — nothing should
+render in the live/next (green/red) tiers on a day that isn't actually
+happening right now, so a preview always shows every item in the plain
+"later" (yellow) tier regardless of what the real wall-clock time
+numerically is. `RinkScheduleBoardPage.tsx` reads this from a `?date=`
+query param (alongside the existing `?display=tv`) — same "one route,
+query params pick the case" pattern already used throughout this app —
+and swaps the TV header's live clock for the previewed date's own day
+name + date, plus a small "NÁHĽAD — <date>" banner so a screenshot or a
+passer-by glancing at the screen can't mistake a preview for the real
+live board. `RinkScheduleAlternatingBoardPage.tsx` (which shares the same
+hook) doesn't pass this param at all, so it's completely unaffected —
+preview is scoped to the plain hallway board only, not the striedačka
+cycling screen.
+
+Reachable from `/admin/rozvrh` (`RinkSchedulePage.tsx`) via a small date
+picker + "Otvoriť náhľad" button in the existing TV-screen card, defaulting
+to tomorrow (the most common case) but open to any date — opens the
+preview in a new tab via a plain link, nothing is written anywhere. Purely
+a read-side query param change — no new Firestore field, no rules change,
+and no risk to the live board even if visited directly, since it only
+ever changes which already-public day's data loads.
+
 ## Cognitive training ("Kognitívny tréning")
 
 A fourth, independent planning domain (alongside Training Reservations,
@@ -3688,10 +4326,18 @@ prop — keeps the game-renderer contract (`{content}` only) simple
 regardless of how any given game chooses to size its own elements.
 
 **Trainer screen** (`CognitiveTrainingPage.tsx`, `/admin/treningy/kognitivny`,
-gated strictly to `staff.isTrainer` — unlike every other link in
-`HeaderMenu.tsx`'s training-domain block, which also allows plain
-`assistant`/`owner`/`superadmin`, since a non-trainer staff member has no
-reason to run a cognitive drill): pick a game + its config, create a
+gated to `staff.isTrainer` OR `owner`/`superadmin` — narrower than every
+other link in `HeaderMenu.tsx`'s training-domain block, which also allows
+a plain `assistant`: a non-trainer `assistant` still has no reason to run
+a cognitive drill, but an `owner`/`superadmin` gets the same "full
+control" extension the training domain's own session-creation tool
+already grants them, see `TrainerDashboardPage.tsx`'s
+`isOwnerOrSuperadmin`. Enforced in three places, not just the header
+link: the page's own `<Navigate>` guard, the `cognitiveSessions`
+Firestore rules (`isTrainer() || isOwnerOrAbove()`), and
+`startCognitiveSession` itself re-deriving the same check server-side
+since its Admin SDK write bypasses rules entirely): pick a game + its
+config, create a
 draft (shows the pairing code + QR, reusing the existing
 `generateQrDataUrl` helper from `lib/qrcode.ts`), press Start, then watch
 the identical timer/task the TV shows plus the correct answer
@@ -3895,9 +4541,11 @@ deletes a `Booking` doc once it's `BOOKING_RETENTION_DAYS` (60) past its
 own end time, reusing the same `bookingEndMillis` helper
 `cleanupFinishedRinkScheduleEntries` already defined. This is deliberately
 broader than that existing job (which only ever touches
-`RinkScheduleEntry`-sourced bookings, and only after 2 hours) — a direct
-customer `/book` reservation or a tournament match's `blocksIce` booking
-had no cleanup at all before this and accumulated forever. Safe to delete
+`RinkScheduleEntry`-sourced bookings — now the same 60-day delay too, see
+that job's own "Follow-up" note above; originally a much more aggressive
+2 hours) — a direct customer `/book` reservation or a tournament match's
+`blocksIce` booking had no cleanup at all before this and accumulated
+forever. Safe to delete
 broadly because neither of those two other domains' own historical record
 depends on the Booking doc surviving: `TournamentMatch` carries its own
 `teamA`/`teamB`/score directly, so group standings/brackets are
@@ -4037,6 +4685,29 @@ the moment "Export" is clicked. Fixed with a plain `latestRequestRef`
 callback checks against before touching state — a response for a request
 that's no longer the latest one is simply dropped.
 
+**"Zrušiť celú sériu" added next to the plain "Zrušiť" button, for a
+series-linked booking.** `AdminDashboardPage.tsx`'s bookings table only
+ever had the one `handleCancel` action (`cancelBooking`, one row at a
+time) — if the clicked row had a `seriesId` (a customer's own recurring
+booking, or one created through `RinkSchedulePage.tsx`'s tool), there was
+no way from this table to cancel the whole series at once; staff had to
+either cancel every occurrence one row at a time here, or go find the
+equivalent entry on `/admin/rozvrh` instead. A second, separate button
+(not a change to the existing one — an explicit, deliberately safer
+choice over overloading the single "Zrušiť" button, since this table
+also lists plain customer bookings whose series staff shouldn't
+accidentally wipe with one click meant for just that day) now shows
+next to it whenever `b.seriesId` is set, calling a new
+`cancelBookingSeriesAsStaff` (`lib/bookings.ts`). This is a staff-exempt
+sibling of the existing `cancelBookingSeries` (used by the customer
+self-service `/my-series` page) — it skips that function's
+`isPastCancellationCutoff` check entirely, same "staff are exempt from
+the public cutoff" stance `cancelBooking` itself and
+`deleteRinkScheduleEntry`'s own cancel-every-occurrence loop
+(`lib/rinkSchedule.ts`) already take, rather than reusing
+`cancelBookingSeries` as-is and accidentally blocking staff from
+cancelling a near-term occurrence the same way a customer would be.
+
 ## Product direction: this app is the integration hub
 Superseded the original plan below — THIS app (not Arena-Srsnov) is now 
 the core of the final product. `/` is a branded hub home screen (club 
@@ -4064,7 +4735,1181 @@ Superseded original plan (kept for history): Arena-Srsnov would own
 the production domain and link to this app instead, joined via 
 Next.js/Vite Multi-Zone-style rewrites.
 
-## First task
+## Loyalty program ("vernostný program")
+
+A fifth, independent planning domain (alongside Training Reservations,
+Tournaments, Rink team schedule, Cognitive training) — but unlike those,
+this one introduces the app's first real **public customer identity**.
+Customers earn points on purchases (ice bookings now, café later) and
+redeem them for a % discount; a separate pre-paid credit wallet lets a
+customer draw real tickets from money paid up front. Points/credit are
+**domain-scoped, not one shared pool** — a café balance and an Arena
+Sršňov balance are independent, each with its own earning rate and
+discount-mode setting (whole-purchase vs. per-ticket). Both the café
+integration (pending: the café's own MK-soft POS turned out to have an
+API, being investigated) and the points/credit/happy-hour/transfer data
+model are later phases — see the live planning doc for the full,
+evolving spec (not duplicated here since it's still being refined with
+the client).
+
+**Fáza 1 (built): customer accounts, identity only — no points/credit
+yet.** Per explicit product direction, this is additive: the existing
+anonymous (no-login) booking flow is completely unchanged for anyone who
+doesn't register. A customer account is a real password-based Firebase
+Auth login (`Customer` in `src/types/index.ts`, `customers/{uid}`) —
+**fully independent from `staff`**, not a fifth role of it: one Firebase
+Auth uid can hold a `staff` doc, a `customers` doc, both (e.g. a trainer
+who's also a paying customer), or neither. `AuthContext` resolves both in
+the same `onAuthStateChanged` listener (one `Promise.all` instead of a
+second round-trip), exposing `customer` alongside the existing `staff`.
+
+Public signup (`/registracia`, `CustomerSignupPage.tsx`) and sign-in
+(`/prihlasenie`, `CustomerLoginPage.tsx`) are separate pages from the
+staff ones (`/admin/signup`, `/admin/login`) — same Firebase Auth pool,
+different audience, so reusing the staff pages' copy ("Prihlásenie pre
+personál") would be wrong here. Unlike staff self-signup, there's no
+`'pending'`-until-approved step — a new customer account grants nothing
+beyond "this is my own loyalty profile," so there's nothing to gate.
+Password reset reuses the exact same `resetPassword`
+(`sendPasswordResetEmail`) staff already use — one hosted Firebase Auth
+flow, no second mechanism needed for a second audience.
+
+**The personal QR has no uniqueness check, deliberately.** `Customer.customerNumber`
+(an 8-digit random string, `generateCustomerNumber()` in `lib/customers.ts`)
+is shown next to the QR as a manual-entry fallback. A collision-check
+query (`where('customerNumber','==',candidate)`, the same pattern
+`ensureTournamentTvCode` uses for tournaments) doesn't work here:
+`firestore.rules`' `customers/{uid}` read rule only lets a customer read
+their OWN doc, so a query across the collection would always come back
+empty regardless of what already exists — there's no way to see other
+customers' numbers to check against. Random-8-digit collision risk is
+negligible at this club's scale; a real uniqueness guarantee, if ever
+needed (e.g. a staff "find by number" tool), would have to move
+server-side (Admin SDK bypasses the same rule).
+
+`/moj-ucet` (`MyAccountPage.tsx`, behind a new `CustomerProtectedRoute` —
+a direct sibling of the staff-only `ProtectedRoute`, gated on `customer`
+instead of `staff`) shows name/email/phone and the QR (reusing
+`QrCodeDisplay` as-is) — no points/credit section yet, that's Fáza 2.
+`firestore.rules`' `customers/{uid}` update rule is already scoped to
+`hasOnly(['name', 'phone'])` ahead of that phase specifically so a
+customer can never grant themselves points by writing straight to their
+own doc once that field exists — narrowing it later would be backwards
+from widening it now.
+
+**Header shows both identities layered, never swapped.** Per explicit
+product direction (a trainer who's also a loyalty customer should see
+both): `HeaderMenu.tsx`'s trigger shows `staff?.name ?? customer?.name`,
+and the opened dropdown renders the staff identity block AND the
+customer identity block independently (`{staff && …}` then
+`{customer && …}`, no either/or). A "Môj účet" / "Prihlásiť sa /
+Registrácia" link (depending on `customer`) sits next to the existing
+"Moja rezervácia" link.
+
+**Follow-up: the real `customers` doc doesn't exist until the e-mail is
+verified — an anti-typo gate, same spirit as the booking domain's own
+pending-confirmation email.** `customerSignup` (`AuthContext.tsx`)
+creates the Firebase Auth account and sends Firebase's own hosted
+verification e-mail (`sendEmailVerification`, continue URL back to
+`/prihlasenie` — same "reuse Firebase Auth's hosted flow, no custom mail
+template" reasoning `resetPassword` already uses), but writes what
+signup collected (name/phone/customerNumber) to a new
+`pendingCustomerSignups/{uid}` doc instead of `customers/{uid}`. The real
+customer record only comes into existence the next time a verified user
+signs in with no `customers/{uid}` doc yet — `onAuthStateChanged`
+notices, creates the real doc from the pending one, and deletes the
+pending doc (lazy finalize, no Cloud Function needed for the common
+case). `CustomerSignupPage.tsx` shows a "check your e-mail" screen
+instead of navigating to `/moj-ucet`, since there's nothing there yet;
+`CustomerProtectedRoute.tsx` distinguishes "not signed in at all"
+(→ `/prihlasenie`) from "signed in, pending verification"
+(→ an inline notice + "resend" button, via a new
+`pendingEmailVerification` flag/`resendVerificationEmail` on
+`AuthContext`) rather than just bouncing both cases to the same place.
+
+An abandoned signup (never verified) is hard-deleted after
+`PENDING_CUSTOMER_SIGNUP_RETENTION_DAYS` (7, `functions/src/index.ts`,
+`cleanupUnverifiedCustomerSignups`, `onSchedule("every 24 hours")`) —
+both the Firestore doc and its Firebase Auth account (Admin SDK,
+`deleteStaffAccount`'s own "an orphaned Auth account is still a real
+account someone could sign into" reasoning). Deliberately **not**
+deleted if the e-mail was verified but the client just hasn't signed
+back in yet to run the finalize step — the job checks
+`getAuth().getUser(uid).emailVerified` first and skips those, since
+that's a real soon-to-be customer, not an abandoned signup.
+
+**Fáza 2 (built): staff-side points/credit, scoped to the `arena` domain
+only.** `Customer.loyaltyPoints` (`{ arena?: number }`, a map so a future
+`cafe` key is purely additive) and `Customer.credit` (a flat number —
+unlike points, credit is Arena-only by design, the café has no pre-paid
+wallet concept) are **never writable by the owning client directly** —
+`firestore.rules`' `customers/{uid}` update rule is still scoped to
+`['name', 'phone']` only, exactly as Fáza 1 left it ahead of this. Every
+balance change goes through one of three new Admin-SDK callables
+(`functions/src/loyalty.ts`): `addLoyaltyPoints`, `redeemLoyaltyPoints`,
+`topUpCredit` — each re-derives the staff-role check server-side (not
+just hidden in the UI, same reasoning every other Admin-SDK callable in
+this app already follows), finds the target customer by querying
+`customers` on `clubId`+`customerNumber` (Admin SDK bypasses rules
+entirely, so this is the one place in the app that CAN look another
+customer up by their number — a client never can, see Fáza 1's own
+`customerNumber` doc comment), mutates the balance inside a
+`runTransaction`, writes a `loyaltyTransactions` audit row, and queues a
+confirmation e-mail with the new balance. `loyaltyTransactions` and
+`creditVouchers` (the latter typed now, `src/types/index.ts`, but not
+yet written by anything — see below) are both `allow write: if false` in
+`firestore.rules`: a client can read its own rows, Admin SDK is the only
+writer, period.
+
+**"Odmeňovací systém"** (`AdminLoyaltyPage.tsx`, `/admin/odmenovanie`,
+linked from `HeaderMenu.tsx`, gated to `isStaffMember()` — assistant/
+owner/superadmin, same as the rest of the ice-rink-admin surface, not
+`isTrainer()`) is the staff tool: scan a customer's personal QR (reusing
+the exact `qr-scanner` + worker-path setup `QrScanPage.tsx` already
+established) or type their `customerNumber` by hand — unlike every other
+QR in this app, this one encodes a plain number, not a URL, so the raw
+scanned string is used directly, no `new URL()` parsing. Three actions
+(pripísať body / uplatniť body / nahrať kredit) each call straight
+through to `lib/loyalty.ts`'s wrappers and show the new balance or
+surface the callable's own error (e.g. "nemá dosť bodov") inline.
+
+**Deferred past Fáza 2, now split across later phases**: a CREDIT
+transfer between accounts by e-mail is now built — see the "Digitálne a
+online služby" section below (`transferCredit`) — but a loyalty-POINTS
+transfer still isn't. Automatic point-earning on a ticket purchase is
+now also built for the credit-draw/card-voucher paths (see "Automatic
+point-earning per `KioskVariant`" under the "Digitálne a online služby"
+section below) — the `happy hour` multiplier and
+`loyaltyPointsPer10Percent` (café-only redemption, a different field
+from the one that's now wired) are still unused, and the genuinely
+anonymous entrance-kiosk walk-up purchase (`createKioskCheckoutSession`,
+no customer identity at all) still awards nothing — still future work,
+see the planning doc for sequencing. A customer drawing a real ticket
+from their own `credit` is built now, Fáza 3C, next.
+
+**Fáza 3 overview**: a club asked to extend the loyalty program three
+ways — owner-configurable point-earning rules (base rate + happy-hour +
+a new seasonal date-range bonus, not built yet), owner-configurable point
+*redemption* at online checkout (two modes active at once, customer picks
+— a fixed "N points = 1 ticket" exchange, and a fixed-block percentage
+discount, e.g. "5 points = 10% off"; not built yet), and credit → entrance
+vouchers (**built**, below). The three parts are independent and were
+explicitly agreed to ship in that C → B → A order, credit vouchers first
+since it doesn't touch any Stripe checkout flow.
+
+**Fáza 3C (built): "Kredit → vstupenky"** — a customer converts their own
+pre-paid `credit` into real, scannable entrance vouchers from `/moj-ucet`
+(`MyAccountPage.tsx`), rather than needing to go through a staff member or
+the entrance kiosk. Deliberately reuses the *exact same* priced ticket
+catalog the entrance kiosk already has (`KioskProduct.variants`,
+`fetchKioskProducts`) instead of a second price list — the customer picks
+a product/variant + quantity (always a fixed, catalog price; never a
+free-typed amount, so there's no way to under-report what a ticket is
+worth), and the app computes `price × quantity` itself. 1 credit unit = 1
+€, matching how `topUpCredit` already stores it.
+
+**One voucher = one ticket, always** — a `CreditVoucher` doc (`src/types/
+index.ts`) per ticket, each with its own secure `token` and its own QR,
+same "every ticket its own code, no group QR" rule the training/kiosk
+entrance scanners already enforce; a family drawing 5 tickets at once
+gets 5 separate vouchers in one draw. `drawCreditVoucher`
+(`functions/src/loyalty.ts`) is the only writer — re-derives the caller's
+own `customers/{uid}` doc from `request.auth.uid` (never trusts a
+client-passed customer id, unlike the staff actions above which look
+their target up by `customerNumber`), checks sufficient credit inside a
+single transaction covering the balance deduction + every voucher
+create + the `loyaltyTransactions` audit row (`type: 'creditDraw'`),
+then — outside the transaction, since this is unrelated to its atomicity
+— builds a one-page-per-voucher PDF (mirrors `payments.ts`'s own
+`buildTicketsPdfBase64` almost exactly) and emails it as a real
+attachment, never inline, same reasoning this app's every other QR-ticket
+email already follows. Capped at `MAX_VOUCHER_DRAW_QUANTITY` (20) per
+draw — a sanity bound, not a capacity limit.
+
+**48-hour expiry, with a real refund** — unlike most of this app's
+"reserve now, clean up later, no scheduled job strictly needed for
+correctness" pattern (pending bookings, training registrations), a
+voucher holds real pre-paid money, so leaving an expired one un-refunded
+would be a genuine bug, not just stale data. `expireCreditVouchers`
+(`functions/src/loyalty.ts`, `onSchedule("every 1 hours")`) finds every
+`'active'` voucher past its `expiresAt` and, inside its own transaction
+(re-checking `status == 'active'` to avoid a race against a legitimate
+scan happening at the same moment), flips it to `'expired'` and credits
+`amount` back onto the owning customer, logging a `loyaltyTransactions`
+row (`type: 'creditTopUp'` — a refund is indistinguishable from a
+top-up from the balance's own point of view, so no new transaction type
+was needed).
+
+**Entrance validation reuses the existing gate infrastructure, not a new
+scanner.** This app already has a real ESP32 turnstile integration (see
+the "Entrance QR-scan check-in" section above, `functions/src/gate.ts`) —
+a voucher's QR is just a third URL shape that same `gateScanCheckIn`
+function now recognizes (`/kredit/vstupenka/:voucherId/:token`,
+`CREDIT_VOUCHER_PATH`), validating token + `status == 'active'` +
+not-yet-expired inside one transaction before flipping it to `'used'`.
+`QrScanPage.tsx` (the phone-camera manual fallback) gained a matching
+`'voucher'` result kind for when the turnstile hardware is down — same
+reuse/sharing warning UX the training/kiosk variants already show
+(`wasAlreadyCheckedIn` snapshotted at scan time). Marking used from that
+manual path is a direct client Firestore write (`markCreditVoucherUsed`,
+`lib/loyalty.ts`), not a callable — `firestore.rules`' `creditVouchers`
+rule gained a narrow staff-only exception mirroring `kioskOrders`' own
+one-time check-in rule exactly (can only flip `'active'` → `'used'` +
+stamp `checkedInAt`/`checkedInBy`, nothing else, ever); creation and every
+balance-affecting write stay Admin-SDK-only as before. Read access
+broadened from "owning customer only" to fully public, same reasoning
+`kioskOrders`/`trainingRegistrations` already use — the scanner needs to
+look a voucher up by its scanned id without being signed in as its own
+customer, and the `token` field (not the read rule) is the real secret.
+
+**Fáza 3B (built): point redemption at the point of buying a voucher —
+credit or card, customer's choice of mode.** `LoyaltyDomainConfig`'s
+never-wired `discountMode` field (Fáza 1's first draft) is gone,
+replaced by two real, independently-configurable redemption modes — see
+that type's own doc comment in `src/types/index.ts`:
+- `redemptionFixed: { pointsPerTicket }` — "N points = 1 free ticket"
+  (admin label: "Výmena bodov za vstupenku"). The customer picks how
+  many of the tickets in a single purchase to cover this way (up to
+  both their points and the purchase's own quantity).
+- `redemptionPercentTiers: { percent, points }[]` — a curated list of
+  discount tiers the owner types in directly (e.g. "10% off = 10
+  points", "50% off = 80 points", as many rows as the owner adds via
+  `AdminLoyaltyPage.tsx`'s "Pridať ďalšiu zľavu" button) — the customer
+  picks exactly ONE tier per purchase from a `<select>` built from this
+  same list. **Follow-up, replacing the original design**: this started
+  as a single fixed block (`pointsPerBlock`/`percentPerBlock`) the
+  customer could redeem multiple times — reworked per explicit owner
+  feedback into this flatter, hand-curated list instead, since a club's
+  real offers don't necessarily sit on one linear ratio (e.g. "10% for
+  10 points" and "50% for 80 points" aren't the same points-per-percent
+  rate) and a block the customer multiplies themselves was harder for
+  an owner to reason about than just writing out each real offer.
+
+Both modes can be configured and active at once — **the customer always
+chooses which one (if either) to use**, never the owner picking a single
+club-wide mode; the two are mutually exclusive **per purchase** (a draw
+either goes through `'fixed'` or `'percent'`, never both at once).
+Configured by owner/superadmin from a new section on
+`AdminLoyaltyPage.tsx` (`updateArenaRedemptionConfig`, `lib/club.ts`) —
+writes `clubs/{clubId}.loyalty.arena`, needing no `firestore.rules`
+change at all since that field was already covered by the existing
+`isOwnerOrAbove` update rule on `clubs/{clubId}`. An unset/empty mode
+(written via `deleteField()`) is simply off.
+
+**Follow-up: an explicit on/off toggle per mode, independent of its
+stored values.** An owner wanted to switch a mode off temporarily (a
+promo ended, or to pause redemption for a while) without losing/re-typing
+`pointsPerTicket`/the whole tier list — clearing the config was the only
+"off" this originally had. `LoyaltyDomainConfig.redemptionEnabled?:
+{ fixed?: boolean; percent?: boolean }` (`src/types/index.ts`) is a small
+on/off map sitting alongside the config values, same shape precedent as
+`ClubEntitlement`'s own module map — keyed by mode so a future third
+redemption mode just adds its own key here. Missing/unset reads as ON,
+not off, so a club that configured a mode before this toggle existed
+keeps working exactly as before until the owner explicitly flips it —
+same non-breaking-by-default stance `breakMinutes` already takes.
+`setArenaRedemptionEnabled(clubId, mode, enabled)` (`lib/club.ts`) writes
+just that one dot-path field; `AdminLoyaltyPage.tsx` shows a status pill
+("Aktívne"/"Momentálne neaktívne") plus a Zapnúť/Vypnúť button next to
+each of the two mode headers, backed by local state synced from `club`
+(same pattern the page's existing `pointsPerTicket`/`tierRows` state
+already uses) so toggling doesn't need a page reload. A mode only counts
+as truly active when it's BOTH configured AND enabled
+(`fixedActive`/`percentActive`, computed the same way on every surface
+that offers a mode to a customer or cashier) — `computeRedemption`
+(`functions/src/loyalty.ts`) re-checks `redemptionEnabled` server-side
+before honoring a `'fixed'`/`'percent'` request (never trusting that the
+client correctly hid a disabled mode), `MyAccountPage.tsx`'s self-checkout
+dropdown and `DigitalCashRegisterPage.tsx`'s "Uplatniť zľavu alebo body"
+step both only list a mode when it's active, and either surface shows a
+plain "Momentálne neaktívne" notice in place of the picker when nothing
+is (distinct from the pre-existing "nothing is configured at all yet"
+message, which still points staff at the settings page).
+
+`computeRedemption` (`functions/src/loyalty.ts`) is the one shared
+calculation both payment paths use — given the config, a purchase's
+quantity/unit price, the chosen mode (`'fixed'` + how many tickets to
+free, or `'percent'` + which tier's `percent` value was picked — always
+re-looked-up against the club's own stored tiers server-side, never
+trusting a client-supplied points/discount amount directly), and the
+customer's current points balance, it returns the points needed, how
+many tickets are free or the discount percent, and the resulting total.
+Throws (not a silent no-discount fallback) if the requested mode/tier
+isn't configured or the customer can't afford it — `MyAccountPage.tsx`
+mirrors the exact same formula client-side purely for a live preview
+(grayed-out "Vybrať"/"Zaplatiť kartou" buttons, a
+`pointsNeeded`/`notEnoughPoints` hint) — the server call is still what
+actually validates and moves anything.
+
+**Credit path**: `drawCreditVoucher` now also accepts
+`redemptionMode` + (`redeemUnits` for `'fixed'`, or `tierPercent` for
+`'percent'`), applies `computeRedemption`, and — inside the same
+transaction that already deducted `credit` — also deducts
+`loyaltyPoints.arena` and logs a second `loyaltyTransactions` row
+(`type: 'redeem'`) alongside the existing `creditDraw` one.
+
+**Card path, new**: `createVoucherCheckoutSession` is the card-payment
+sibling of `drawCreditVoucher` — same catalog, same redemption, but the
+customer pays the (possibly discounted) remainder by card. Since a
+Stripe Checkout Session can't hold this much structured state itself, it
+first writes a `VoucherOrder` doc (`voucherOrders` collection — Admin SDK
+only, `allow read, write: if false` in `firestore.rules`, never read by
+the client at all, unlike `kioskOrders` — the customer already has an
+e-mail on file, so the deliverable is that e-mail, not a page reading
+this doc back) recording everything the eventual webhook will need, then
+starts Checkout for one lump line item (the post-discount total — not
+itemized per ticket, since a mixed free/paid ticket split doesn't map
+cleanly onto Stripe line items). `stripeWebhook`
+(`functions/src/payments.ts`) gained a new `metadata.kind ===
+"voucherPurchase"` branch mirroring its existing `"kiosk"` branch's own
+idempotency shape (re-check `status !== 'paid'` inside the transaction);
+the actual work is `fulfillVoucherOrder` (`functions/src/loyalty.ts`,
+exported since `payments.ts`/`loyalty.ts` are the same project and can
+freely import each other, unlike the real `src`/`functions` boundary) —
+creates the vouchers, deducts any redeemed points, and returns what the
+webhook needs to send the e-mail (`emailVouchers`, also exported, shared
+verbatim with `drawCreditVoucher`'s own tail).
+
+A card-paid voucher gets `paymentMethod: 'card'` and a **long**
+(`CARD_VOUCHER_VALIDITY_DAYS`, 365) `expiresAt` rather than the credit
+path's 48-hour one — unlike credit, a card charge is already fully
+collected, not a reservation, so there's nothing to refund on expiry and
+expiring it would just invalidate a ticket someone already paid real
+money for. `expireCreditVouchers`'s existing 48h sweep is untouched and
+simply never matches a card-paid voucher in practice.
+
+**A real race, accepted and logged rather than left to fail a paid
+purchase.** Between `createVoucherCheckoutSession` deciding how many
+points a purchase needs and the webhook actually deducting them (a gap
+of however long the customer takes on Stripe's hosted page), the same
+points could be spent elsewhere — the staff `redeemLoyaltyPoints` action,
+or a second concurrent card/credit purchase. `fulfillVoucherOrder`
+deliberately does NOT throw if the points balance has since dropped
+below what was reserved at checkout — the customer already paid Stripe
+real money for these exact tickets, so a race must never cost them the
+tickets they already bought. It deducts whatever's actually available
+(floored at 0) and logs a warning (`fulfillVoucherOrder: customer had
+fewer points than reserved at checkout`) for the operator to notice,
+rather than erroring. The credit path has no equivalent gap (it's one
+atomic transaction, start to finish), so this is scoped to the card path
+only.
+
+### "Digitálne a online služby" — self-service credit top-up (cash/card) and customer-to-customer transfer
+
+The third tile on `MyAccountPage.tsx` (alongside "Kúpiť lístok" and
+"Rezervovať ľadovú plochu") was a placeholder "coming soon" dialog until
+now — it opens a small menu with three options, each its own step inside
+the same `Dialog` (a plain `digitalServicesStep` state, no separate
+dialogs/routes needed):
+
+- **"Kúpiť kredit v hotovosti"** — needs no new backend at all. It just
+  shows the customer's own personal QR (the exact same `QrCodeDisplay` +
+  `customerNumber` the "your QR" dialog already uses) with instructions
+  to show it to staff — the cashier then uses the Digitálna pokladňa's
+  already-existing "Pripísať kredit" (`topUpCredit`) action, which
+  already queues a confirmation e-mail. This option is purely a
+  discoverability/instructions screen, not a new capability.
+- **"Kúpiť kredit kartou"** (only shown when `club.paymentsEnabled`) —
+  genuinely new: `createCreditTopUpCheckoutSession`
+  (`functions/src/loyalty.ts`) is the flat-euro-amount sibling of
+  `createVoucherCheckoutSession` — no ticket catalog/variant involved at
+  all, just a `creditTopUpOrders` doc (Admin SDK only, same
+  never-client-readable shape as `VoucherOrder`) recording who/how much,
+  then an ordinary Stripe Checkout Session for that amount.
+  `stripeWebhook`'s new `metadata.kind === "creditTopUp"` branch
+  (`functions/src/payments.ts`) mirrors the existing `voucherPurchase`
+  branch's idempotency shape exactly, calling the new
+  `fulfillCreditTopUpOrder` to actually add to `credit` and log a
+  `loyaltyTransactions` row (`type: 'creditTopUp'`, same type the staff
+  cash action already uses — a card top-up and a cash top-up are
+  indistinguishable from the balance's own point of view), then emailing
+  a confirmation via `queueBalanceEmail` (now exported from `loyalty.ts`
+  so `payments.ts` can reuse it instead of duplicating the same HTML
+  shape). The stepper defaults to/steps by `CREDIT_TOP_UP_STEP` (5 €),
+  matching the Digitálna pokladňa's own "5 € is this club's smallest
+  purchasable credit amount" rule.
+- **"Previesť kredit"** — the first real implementation of the
+  `transferIn`/`transferOut` `LoyaltyTransaction` types that were typed
+  ahead of time back in Fáza 2 but never written by anything. `transferCredit`
+  (`functions/src/loyalty.ts`) is customer self-service: the caller (never
+  trusted from the client, always `request.auth.uid`) sends some of their
+  own `credit` to another customer of the *same* club, identified by
+  e-mail (there's no camera/staff involved in this flow, so a QR scan
+  isn't an option — unlike every other customer-lookup in this app).
+  One transaction does both sides of the move and writes both audit rows
+  (`counterpartyUid` pointing at the other side), and both parties get
+  their own confirmation e-mail. Email matching is case-sensitive, exactly
+  as `Customer.email` is stored (never normalized to lowercase at
+  signup) — a documented, accepted gap, same spirit as
+  `customerNumber`'s own "no uniqueness check" note, not a guess papered
+  over. This only ever moves **credit** — transferring loyalty **points**
+  between accounts is still the later increment CLAUDE.md's loyalty notes
+  already flagged as deferred; not asked for in this pass.
+
+Both the card top-up and the transfer reuse the exact same
+`{balance, needed}` `HttpsError` details shape every other "not enough
+points/credit" throw in this app already attaches (see the Digitálna
+pokladňa's own `getInsufficientDetails` note) — `MyAccountPage.tsx` keeps
+its own small copy of that helper rather than importing
+`DigitalCashRegisterPage.tsx`'s (a customer-facing page pulling from a
+staff-only admin page would be an odd dependency), showing the real
+current balance and what was needed instead of a generic error dump.
+
+### Automatic point-earning per `KioskVariant`, on a ticket purchase
+
+A customer testing the loyalty program noticed that buying a ticket (by
+card or from credit) never actually earned any points — only the staff
+cash-register's own "Pripísať body za vstupenky" action did. This wires
+up the `KioskVariant.loyaltyPointsEarned` field that was typed back when
+the Kiosk/loyalty data model was first drafted but never read by
+anything (see that field's own doc comment in `src/types/index.ts`:
+"awarded once per purchase of this variant... matches the explicit 'kávu
+= +1 bod' flat-rate model").
+
+**Configured per variant, on the same "Kiosk — položky a ceny" page that
+already sets prices.** `AdminKioskPage.tsx`'s variant row gained a third
+input — a plain number, right after the price — for how many points one
+unit of that variant earns; left blank, that variant earns nothing (the
+field stays unset, not `0`, matching the type's own optional semantics).
+Owner/superadmin only, same gate this whole page already has. The
+product list's own variant pill shows a small `+N b.` badge when set, so
+an owner can see the configured rate at a glance without opening the
+edit form.
+
+**Earning happens inside the same transaction that already deducts
+credit/points for the purchase, netted into one balance write, not two.**
+Both purchase paths share the exact same calculation
+(`pointsEarned = Math.round(loyaltyPointsEarned * quantity)`, floored at
+0) and the exact same "combine earn and redeem into one delta" shape:
+- `performCreditVoucherDraw` (shared by `drawCreditVoucher` — customer
+  self-service — and `drawCreditVoucherAsStaff` — the cash register's
+  "Použiť kredit") now computes `pointsDelta = pointsEarned -
+  redemption.pointsNeeded` and writes `loyaltyPoints.arena` once with
+  that net change, logging a separate `'earn'` transaction row alongside
+  the existing `'redeem'` one when both apply to the same purchase (e.g.
+  redeeming points for one free ticket while still earning points on the
+  rest of the quantity).
+- `createVoucherCheckoutSession` (the card-payment sibling) snapshots
+  `loyaltyPointsEarned` onto the `voucherOrders` doc at checkout time —
+  same reasoning every other purchase-time field on that doc already
+  follows (`productName`, `unitPrice`, ...) — so `fulfillVoucherOrder`
+  (called from `stripeWebhook`'s `voucherPurchase` branch once Stripe
+  confirms payment) doesn't need to re-query the kiosk catalog; it
+  applies the identical net-delta logic and now also returns
+  `pointsEarned` so the webhook's own confirmation e-mail can mention it.
+
+Both confirmation e-mails (credit draw and card payment) gained an
+`earnedLine`/"Získali ste N bodov za tento nákup" sentence, shown only
+when `pointsEarned > 0` — a variant with no points configured changes
+nothing about either e-mail.
+
+**Deliberately out of scope for this pass**: the `happyHours` multiplier
+and `loyaltyPointsPer10Percent` (café-only redemption rate, a different
+field from the one this wired up) stay unused, and the genuinely
+anonymous entrance-kiosk walk-up purchase (`createKioskCheckoutSession`,
+no customer identity at all — a different flow from the credit/card
+voucher purchase this pass covers) still never awards anything, since
+there's no customer account to credit there in the first place.
+
+### "Digitálna pokladňa" — the staff-operated cash register, QR scanned LAST
+
+`AdminLoyaltyPage.tsx` originally mixed two different concerns on one
+page: owner-only redemption config, AND an any-staff "scan QR first, then
+type an amount" tool for every balance action. A club asked for the
+operational half to move to its own page styled like the entrance kiosk
+— big tappable tiles — and, more importantly, to invert the order: the
+cashier picks a function and fills in its amount/count FIRST, and only
+asks the customer to present their QR code at the very end, to actually
+commit it. This matches how a real till works (ring up the sale, then
+take payment/ID) better than "who are you" before "what are we doing."
+
+**Split, not duplicated.** `AdminLoyaltyPage.tsx` is now config-only
+(owner/superadmin) — it still sets `redemptionFixed`/
+`redemptionPercentTiers` (Fáza 3B) and a new `earnPointsPerTicket` (below)
+but no longer scans anything or calls a balance-changing callable itself.
+`DigitalCashRegisterPage.tsx` (`/admin/pokladna`, assistant/owner/
+superadmin — same gate the old combined page used) is the new
+operational tool, linked from `HeaderMenu.tsx` right where "Odmeňovací
+systém" used to be; that link now points at the cash register, with
+"Odmeňovací systém" surfacing to owner/superadmin only, plus a plain link
+from the config page over to the cash register for discoverability.
+
+**Three functions, same underlying callables as before — only the
+calculation moved client-side.** All three still ultimately call the
+exact same Admin-SDK callables the old combined page already had
+(`addLoyaltyPoints`/`redeemLoyaltyPoints`/`topUpCredit`), which already
+trusted whatever raw `amount` staff typed in — so computing that amount
+from a club's configured rate instead of a free-typed number is not a new
+trust boundary, just a friendlier UI:
+- **"Pripísať body za vstupenky"** — the cashier types only a ticket
+  COUNT (no product/price picker — this is a cash sale, not a kiosk
+  purchase), multiplied by a new flat club-wide rate,
+  `LoyaltyDomainConfig.earnPointsPerTicket` (set on the config page's new
+  "Získavanie bodov" card). Deliberately NOT per-`KioskVariant` earning —
+  that's the separate, still-unbuilt online-kiosk-purchase earning piece
+  (Fáza 3A) — a flat rate fits a cashier who only ever types a headcount.
+  Disabled with an explanatory message if the rate isn't configured.
+- **"Uplatniť body pre zľavu"** — reuses the exact same two redemption
+  modes/config Fáza 3B already built for the customer's own self-checkout
+  (`redemptionFixed`/`redemptionPercentTiers`) rather than a free-typed
+  amount — the customer tells the cashier which discount they want (a
+  club must have that specific mode configured for it to be offered
+  here, same as self-checkout). Computes the points cost the same way
+  `MyAccountPage.tsx`'s own preview does, then calls `redeemLoyaltyPoints`
+  with that computed amount.
+- **"Kredit"** shows two sub-tiles: **"Pripísať kredit"** is a plain
+  `topUpCredit` top-up (cashier types a €amount); **"Použiť kredit"**
+  draws a REAL entrance voucher from the customer's credit — same
+  mechanism as `/moj-ucet`'s own "Vybrať z kreditu" (same catalog, same
+  PDF/e-mail), via a new staff-callable sibling, `drawCreditVoucherAsStaff`
+  (`functions/src/loyalty.ts`). Deliberately takes no redemption
+  parameters of its own — combining it with the separate "Uplatniť body"
+  action would conflate two actions into one step, so a cash-register
+  credit draw always pays the full price from credit.
+
+**`drawCreditVoucherAsStaff` shares its entire core with the customer's
+own `drawCreditVoucher`** via a new internal `performCreditVoucherDraw`
+helper — identical voucher/PDF/e-mail, identical transaction — the two
+onCalls only differ in how the target customer is resolved: `drawCreditVoucher`
+derives it from `request.auth.uid` (the signed-in customer IS the one
+whose balance changes), `drawCreditVoucherAsStaff` requires a staff caller
+(`requireStaffCaller`) and looks the customer up by a cashier-scanned
+`customerNumber` (`findCustomerByNumber`, the exact same lookup
+`addLoyaltyPoints`/`redeemLoyaltyPoints`/`topUpCredit` already use).
+
+**Flow, mechanically**: a `step` state machine (`menu` → one of the four
+leaf forms → `scan` → `result`) holds the computed action
+(`PendingAction`, a small discriminated union) while the cashier fills in
+its form; only on reaching `scan` does the camera (same `qr-scanner`
+setup `AdminLoyaltyPage.tsx` used to run unconditionally) actually start,
+mounted only for that one step rather than the whole page's lifetime. A
+manual `customerNumber` text field is kept as a fallback next to the
+camera, same as before. "Späť" from the scan step returns to whichever
+leaf form it came from (`returnStep`), so the cashier doesn't lose
+already-typed values just because the customer hasn't tapped their QR
+yet.
+
+**Follow-up: every amount is entered with a −/count/+ stepper, never
+typed — and "Uplatniť body pre zľavu" split into two dedicated
+ticket-count screens per mode, same mechanism "Pripísať body" already
+uses.** Previewed first as a static multi-screen mockup (an Artifact
+Design-canvas prototype) before touching this file, per explicit request
+— every `<Input type="number">` on this page is gone, replaced by a
+shared `Stepper` component (`−`/big number/`+`, matching the approved
+preview) so a cashier never has to type on a physical till:
+- **"Pripísať body za vstupenky"** (`earnForm`) — the stepper now counts
+  TICKETS sold (one `+` tap = one ticket), not points directly; the
+  points total (`ticketCount × earnPointsPerTicket`) is shown live
+  underneath as a derived caption, matching how the real loyalty rule
+  actually works ("za každý nákup sa pripočítajú body") rather than
+  making the cashier do that multiplication in their head.
+- **"Uplatniť body pre zľavu"** was renamed `menuRedeem` → "Uplatniť
+  zľavu alebo body" and split into three screens instead of one form
+  with a mode `<select>`: `redeemForm` is now just a plain mode picker
+  (two self-labeled buttons, "Percentuálna zľava" / "Výmena bodov za
+  vstup" — clicking either navigates straight into that mode's own
+  screen, no separate "Pokračovať" needed here since the click itself is
+  the navigation); `redeemPercentForm` shows the configured discount
+  tiers as selectable chips (`redemptionPercentTiers`, reusing the
+  existing `tierOption` i18n string) plus a ticket-count stepper — the
+  ticket count is bookkeeping/context only, since `computeRedemption`'s
+  own percent-tier cost is flat regardless of quantity (see
+  `functions/src/loyalty.ts`), so it doesn't change the points amount,
+  just gates "Pokračovať" alongside the tier pick; `redeemFixedForm` is
+  the exact same ticket-count stepper as "Pripísať body", just computing
+  points to *deduct* (`tickets × redemptionFixed.pointsPerTicket`)
+  instead of to add. Both leaf forms still end up calling the same
+  `redeemLoyaltyPoints` with one flat computed `points` number exactly
+  as before this split — `PendingAction`'s `redeem` case didn't need to
+  change shape at all.
+- **"Pripísať kredit"** (`creditTopUpForm`) — the stepper increments by
+  `CREDIT_TOP_UP_STEP` (5) € per tap instead of any number, since 5 € is
+  this club's smallest purchasable credit amount.
+- **"Použiť kredit"** (`creditUseForm`) — the `<select>` of kiosk
+  variants was replaced by the same vertical selectable-row list the
+  preview used (each row: product + variant name, price, a radio dot),
+  with a separate, smaller quantity stepper and a computed total
+  ("Odpočíta sa z kreditu") underneath. Unlike the design preview (which
+  showed a hardcoded example "Kredit zákazníka" balance for context),
+  production shows no such balance here at all — the whole point of
+  scanning the QR *last* is that the customer isn't identified yet at
+  this step, so there's nothing real to show.
+
+**New: an explicit "insufficient balance" screen, dismissed only by an
+OK tap — never silently folded into the generic error message.** Both
+`redeemLoyaltyPoints` and `drawCreditVoucherAsStaff` (via
+`performCreditVoucherDraw`'s `computeRedemption`/transaction checks) can
+fail specifically because the customer doesn't have enough points/credit
+— previously indistinguishable from any other failure, just
+`err.message` dumped inline on the scan screen. `functions/src/loyalty.ts`
+now attaches `{balance, needed}` as the `HttpsError`'s `details` on every
+"not enough points"/"not enough credit" throw (`redeemLoyaltyPoints`,
+both `computeRedemption` checks, and `performCreditVoucherDraw`'s own
+credit re-check) — the message strings are unchanged, this is additive.
+`DigitalCashRegisterPage.tsx`'s `handleConfirm` catch block
+(`getInsufficientDetails`) checks whether the thrown `FirebaseError`
+carries that shape before falling back to the generic
+`cashRegister.actionError` path; when it does, a dedicated red `step ===
+'insufficient'` card shows the real current balance and what was needed,
+with a single "OK" button (`resetAll`) — per explicit product direction,
+this one outcome does NOT auto-return, unlike every successful action
+(below), since it's the one case staff genuinely needs to read before
+moving on.
+
+**New: a successful action auto-returns to the menu on its own, ready
+for the next customer — a manual button is still offered to skip the
+wait.** Matches the originally-stated goal for this whole page ("po
+naskenovaní QR kódu sa kamera sama vypne a vráti sa znovu... pripravená
+na ďalšieho zákazníka") literally rather than only in spirit: `handleConfirm`'s
+success path still sets `step: 'result'` to show the outcome text, but
+now also arms a 2.5s `window.setTimeout(resetAll, ...)`
+(`autoReturnTimeoutRef`), cleared on unmount and whenever `resetAll`
+itself runs early (the manual "Nová transakcia" button, or navigating
+away mid-countdown) so it can never double-fire. The `insufficient`
+screen above is reached through the *same* catch block but deliberately
+never arms this timer.
+
+### MyAccountPage's look is the new default design language — reuse it, don't re-derive it
+
+Per explicit product direction after seeing `MyAccountPage.tsx`'s redesign
+(the signed-in customer's own hub): **this is now the house style for any
+new screen**, not a one-off for this one page. The admin tools built
+before it (`.arena-card`, full `CardHeader`/`CardTitle` panels) are left
+as-is — this doesn't mean going back and reskinning every existing page —
+but anything new should default to the patterns below unless there's a
+specific reason not to (e.g. a data-dense admin table genuinely needs the
+older card/panel look to group columns).
+
+- **No grey panels.** A section sits directly on the app's black
+  background (`bg-background-darkest`) with, at most, a plain
+  `border border-border` that turns `border-primary` on hover/focus —
+  never `.arena-card`'s filled `bg-background-card` box. Grouping is done
+  with spacing (`gap`/`space-y`), not a background color.
+- **Typography**: the one thing with real visual weight is `text-white
+  font-semibold` (a name, a tile's own label); everything secondary is
+  `text-text-muted text-xs` or `text-text-secondary text-sm` sitting
+  quietly underneath — don't give two things equal weight on the same
+  screen.
+- **Tiles, not description cards.** A row of options (this page's "Kúpiť
+  lístok" / "Rezervovať ľadovú plochu" / "Digitálne a online služby") is
+  a single compact row — icon + one line of label text, `border
+  border-border rounded-xl`, nothing else — not `HubHomePage.tsx`'s older
+  `CardHeader`+`CardDescription`+`Button` pattern. `HubTile` in
+  `MyAccountPage.tsx` is the component to copy/extend, not reinvent, for
+  the next screen that needs this.
+- **Detail behind an icon, not always on screen.** The QR code and the
+  full account details (email, customer number — anything secondary or
+  rarely needed) are tucked behind a small icon button that opens a
+  `Dialog` popup, rather than permanently occupying screen space. Default
+  to this for anything that isn't the one or two things a screen is
+  actually *for*.
+- **Popups are black too, not grey.** `DialogContent`'s own base class
+  (`src/components/ui/dialog.tsx`) was switched from `bg-background-card`
+  to `bg-background-darkest` per explicit follow-up request, once this
+  same look landed on `MyAccountPage.tsx`'s own popups (QR, buy-ticket,
+  account details) — every `Dialog` in the app (admin tools included)
+  now opens on the same black background with a thin `border-border`
+  line, matching the main screen rather than standing out as a separate
+  grey panel. A handful of call sites had their own `className="bg-
+  background-card ..."` override on `DialogContent` (left over from
+  before this page's redesign, when grey popups were still the norm) —
+  those were stripped so they inherit the new black default; a brand new
+  dialog should likewise never re-add `bg-background-card` to its own
+  `DialogContent`.
+- **Fixed-height, no-scroll screens are a named pattern, not a hack.**
+  `App.tsx`'s `isFixedHeightPage` flag (currently just `/moj-ucet`) is
+  the general mechanism for "this one screen should fit exactly under the
+  header, no thumb-scrolling" — it sizes the shared header to `shrink-0`
+  and `<main>` to `flex-1 min-h-0 overflow-hidden` inside an outer
+  `h-[100dvh] overflow-hidden flex flex-col`, while every other route
+  keeps scrolling normally. A future screen that wants this same feel
+  adds its path to that check (and keeps its own content's natural height
+  comfortably under a typical phone's viewport, the same way this page's
+  `flex-1`/`shrink-0` split already does) rather than reinventing a
+  second no-scroll mechanism — this is deliberately distinct from the TV
+  kiosk boards' own `isTvScreen` flag, which also strips the header
+  entirely; a page using `isFixedHeightPage` keeps the normal app header
+  (logo, language switcher, account menu) visible.
+
+**`DigitalCashRegisterPage.tsx` ("Digitálna pokladňa") reuses this same
+`isFixedHeightPage` flag** — the first non-`/moj-ucet` page to — per an
+explicit request that a cashier on a staff tablet see every option at a
+glance with no scrolling to hunt for one. Its top-level menu and the
+"Kredit" sub-menu render as large square-ish `BigTile`s (a bigger sibling
+of `HubTile` — border only, no grey fill, same hover-to-`border-primary`
+behavior, just sized and laid out in a `grid-cols-3`/`grid-cols-2` to fill
+the whole available height as big touch targets) instead of the thin
+stacked rows `HubTile` itself renders — a phone-sized row list doesn't
+read as "big, obvious buttons" at tablet arm's length. Every other step
+(the stepper forms, the scan screen, the result/insufficient screens)
+still renders inside a `flex-1 min-h-0 overflow-y-auto` wrapper rather
+than also being forced to fill the screen — those naturally fit a tablet
+viewport without stretching, and the `overflow-y-auto` is a safety net
+for a shorter screen rather than something expected to engage in normal
+use.
+
+**Follow-up: the tablet-tile grid was squeezing into tall, narrow columns
+on a phone in portrait.** `DigitalCashRegisterPage.tsx`'s menu/credit
+`BigTile` grids forced `grid-cols-3`/`grid-cols-2` at every width — fine
+on the tablet this page is actually built for, but on a narrow phone
+screenshot it showed three squeezed, overly tall columns rather than
+readable rectangles. Side-by-side now only kicks in at `sm:` width
+(`sm:grid-cols-3`/`sm:grid-cols-2` + `sm:h-full`); below that the grid
+collapses to a single column and each `BigTile`'s `h-full` resolves
+against that column's own auto/content-based row height (CSS: a
+percentage height against an indefinite/auto-sized grid track computes as
+auto), so tiles stack vertically at a natural, compact height instead of
+stretching to a forced equal-thirds split.
+
+**`AdminKioskPage.tsx` and `KioskPage.tsx` (the entrance kiosk itself) got
+the same house-style pass as `DigitalCashRegisterPage.tsx`.** Both
+dropped their `.arena-card`/`bg-background-card`/`bg-background-dark`
+panel fills (product rows, variant pills, icon boxes, cart rows, the
+kiosk's delivery-choice tiles and result panels) for plain
+`border-border` elements on the true-black `bg-background-darkest`
+background, per the "MyAccountPage's look is the new default design
+language" note above — `KioskPage.tsx`'s own root background moved off
+`bg-background-dark` (one shade lighter than the house black) for exactly
+this reason. The success screen's e-mail `<input>` is the one deliberate
+exception, keeping `bg-background-dark` to match every other form
+field's background in this app. Pure visual changes; no screen/handler
+logic changed.
+
+Separately, `AdminKioskPage.tsx`'s add/edit form moved from a section
+sitting inline at the bottom of the page into a `Dialog` popup (opened by
+a new "Pridať produkt" button next to the kiosk-preview link, or by
+"Upraviť" on any row) — the old inline placement meant scrolling all the
+way down past a potentially long product list just to add or edit one,
+the same "off-screen inline form" problem `FreeIceSlotEditModal.tsx`'s
+own fix already describes for the sibling free-ice-slot page. Submit/
+Cancel close the dialog and reset the form exactly as before; nothing
+about validation or the underlying `createKioskProduct`/
+`updateKioskProduct` calls changed.
+
+### QR vstupenka na položku — no-account guest checkout from a printed QR code
+
+A club asked to be able to print a QR code for a specific kiosk item
+(e.g. "Verejné korčuľovanie") and stick it wherever that item is actually
+sold/relevant — a customer scans it with their own phone, picks a
+quantity, types an e-mail, pays by card, and gets their ticket's QR
+immediately on screen (plus by e-mail, for several tickets at once as a
+clear per-ticket list) — all without needing a loyalty account, finding
+the kiosk tablet, or browsing the rest of the catalog. A signed-in
+loyalty customer scanning the same code instead gets routed into the
+credit/points/card flow they already have on `/moj-ucet`.
+
+**Entry point: a per-product QR, not per-variant.** `AdminKioskPage.tsx`
+gained a small QR-code button on every product row (next to Upraviť/
+Zmazať) opening a popup with a QR for `${origin}/kiosk/polozka/<productId>`
+— `KioskItemBuyPage.tsx`, a brand-new **public, ordinary** page (normal
+header/back button, bilingual) landing straight on that one product's own
+variant + quantity picker, deliberately NOT the locked, chrome-less
+`/kiosk` tablet UI — the whole point is a customer scanning a poster from
+wherever they happen to be, not necessarily standing at the venue at all.
+
+**Two paths, decided purely by whether a loyalty `customer` happens to be
+signed in on that device (`useAuth()`) — never by looking anything up by
+e-mail.** A signed-in customer sees an extra highlighted link,
+"Prihlásený ako X — kúpiť z vernostného účtu", straight to
+`/moj-ucet?kupitProdukt=<productId>`; `MyAccountPage.tsx` reads that param
+once on mount, pre-fills quantity 1 on that product's first variant via
+the exact same `setQty`/`quantities` state its own "Kúpiť lístok" dialog
+already uses, and opens that dialog — reusing 100% of the already-built
+redemption/credit/card logic rather than re-implementing any of it on a
+second page. The plain guest checkout form stays visible underneath
+regardless of login state too (nothing forces a signed-in visitor down
+the member path if they'd rather just pay as a guest).
+
+**The guest path is genuinely account-free: no redemption, no points, no
+customer lookup by e-mail at all** (an earlier option — silently
+attaching points to an existing account found by typed e-mail — was
+explicitly rejected in favor of this simpler shape: an e-mail is only
+ever a delivery address here, never an identity check). `createGuestVoucherCheckoutSession`
+(`functions/src/loyalty.ts`) is the deliberately-unauthenticated sibling
+of `createVoucherCheckoutSession` — same `findKioskVariant`/Stripe-session
+shape, same `voucherOrders` handoff doc, but no `requireCustomerCaller`
+at all (same exposure profile `createKioskOrder`/`createKioskCheckoutSession`,
+lib/kiosk.ts, already accept for the anonymous kiosk-tablet flow), no
+redemption math (always full catalog price), and the order's `uid` is the
+fixed placeholder `'guest'` with the typed address stored directly as
+`guestEmail` (`VoucherOrder.guestEmail`) — there's no `customers/{uid}`
+doc to read one back from later. `fulfillVoucherOrder` needed **no
+changes at all** to also work for a guest order: it only ever reads a
+customer doc when `pointsRedeemed`/`loyaltyPointsEarned` apply, and a
+guest order never sets either, so `customers/guest` (which never exists)
+is simply never touched. `payments.ts`'s shared `voucherPurchase` webhook
+branch handles both paths identically; it only had to learn one thing —
+prefer `order.guestEmail` over a `customers/{uid}` read when deciding who
+to e-mail the PDF to (`emailVouchers`, unchanged otherwise).
+
+**Showing the ticket QR(s) on screen right after a card payment — a gap
+that also existed for the already-shipped signed-in card-payment
+flow.** Checking `MyAccountPage.tsx`'s existing card-pay return handling
+turned up that it never actually read the resulting vouchers back at
+all — just a plain "payment succeeded" acknowledgment relying entirely on
+the e-mail, since `voucherOrders` (the only doc the order's details live
+on) is deliberately `allow read, write: if false`. A guest buyer has no
+"Môj účet" to fall back on for that, so this needed solving for real:
+`CreditVoucher` gained an optional `voucherOrderId` field, stamped by
+`fulfillVoucherOrder` on every voucher it creates via the card path
+(credit-drawn vouchers don't need it — that path already returns its
+`voucherIds` synchronously to the caller, no polling required). Since
+`creditVouchers` is already fully publicly readable (the entrance scanner
+needs to look one up without the purchaser being signed in), the new
+`/kiosk/vstupenky/:orderId` result page (`KioskGuestTicketsPage.tsx`,
+what `createGuestVoucherCheckoutSession`'s Stripe session redirects back
+to) simply polls `fetchVouchersByOrderId` (`lib/loyalty.ts`, a plain
+`where('clubId','==',...).where('voucherOrderId','==',...)` query — two
+equality filters, no composite index needed, same precedent this codebase
+already established elsewhere) every 2.5s until it finds them — finding
+any means finding all, since a card purchase's vouchers are all created
+inside the one webhook transaction. Each is then shown as its own QR
+(`${origin}/kredit/vstupenka/:id/:token`, the exact same entrance-scan
+URL the emailed PDF's QR already encodes) in a scrollable on-screen list,
+plus a "Vytlačiť" button and a hidden print-only block (same pattern
+`KioskPage.tsx`'s own print receipt already uses, since the dark on-screen
+theme doesn't print well) — satisfying "zoznam, napr. PDF" for several
+tickets at once without inventing a client-side PDF library: the real
+PDF still only ever exists server-side, attached to the e-mail that
+always goes out in parallel. A poll that times out after 30s (Stripe
+webhooks are normally near-instant, but it's a real network hop outside
+this app's control) shows a calm "still processing, we'll e-mail it"
+message rather than an error — the purchase already succeeded on Stripe's
+side regardless.
+
+**Deliberately out of scope for this pass**: this "show tickets on
+screen after a card payment" mechanism was built for the new guest flow
+specifically — `MyAccountPage.tsx`'s own existing signed-in card-payment
+success screen was left exactly as it was (plain acknowledgement, e-mail
+only), to avoid touching an already-shipped, already-tested production
+path with no explicit request to change it; wiring the same
+`voucherOrderId`-polling view in there too would be a small, low-risk
+follow-up if ever asked for.
+
+**House-style pass: `AdminLoyaltyPage.tsx` ("Odmeňovací systém").** The
+fourth page converted to the `MyAccountPage.tsx` house style, after
+`DigitalCashRegisterPage.tsx`/`AdminKioskPage.tsx`/`KioskPage.tsx` — same
+mechanical change as those three, nothing else: `Card`/`CardHeader`/
+`CardTitle`/`CardContent` (and the `.arena-card` grey fill) replaced by a
+plain `rounded-xl border border-border` div with a `hover:border-primary`
+transition and a bare `<h2 className="text-white font-semibold text-base">`
+heading, for both of this page's two config sections ("Získavanie bodov"/
+`earnConfigTitle` and "Uplatnenie bodov"/`redemptionConfigTitle`). Every
+`Input`/`Label`/`Button` and all state/handlers/validation are completely
+unchanged — this is a pure markup swap, same as the three prior passes.
+Visual-only, so it needs only a frontend rebuild/redeploy — no Cloud
+Functions redeploy, no `firestore.rules`/`firestore.indexes.json` change.
+
+## Kiosk product photos — this app's first real use of Firebase Storage
+
+`AdminKioskPage.tsx`'s tiles (and the public `KioskPage.tsx`/
+`KioskItemBuyPage.tsx` ones they feed) only ever showed a generic `Ticket`
+icon — an owner asked to attach a real photo per product (a scarf, a hat,
+...) instead. `KioskProduct.imageUrl?: string` (`src/types/index.ts`) is a
+Firebase Storage download URL; every display site falls back to the same
+`Ticket` icon when it's unset, so an existing product with no photo is
+unaffected.
+
+**`src/lib/firebase.ts` already exported a `storage` client** (`getStorage(app)`)
+from day one, but nothing had ever actually used it — this is the first
+real feature built on it, which is why it needed its own `storage.rules`
+file (none existed before) and a new `"storage"` block in `firebase.json`
+pointing at it, alongside the existing `"firestore"`/`"functions"` ones.
+
+**`uploadKioskProductImage(clubId, file)`** (`src/lib/kiosk.ts`) is the one
+new Storage call — uploads to `kiosk-products/{clubId}/{randomToken}` and
+returns its download URL. The path is keyed by a **fresh random token**
+(`generateToken(16)`, the same helper this file already uses for
+`cancellationToken`), deliberately **not** the product's own doc id —
+`AdminKioskPage.tsx`'s submit handler uploads the image *before* the
+product doc exists at all (so its URL can go straight into the same
+`createKioskProduct` call that creates the doc, one write instead of
+create-then-update), so there's no id yet to key off. Replacing an
+existing photo likewise just gets a brand-new path rather than overwriting
+the old blob in place — the old one is left behind as a harmless orphan,
+same "orphaned data left in place" precedent this app already accepts
+elsewhere (old `divisionRules` docs, a stale `occurrenceRooms` key, ...).
+
+**`KioskProductFields.imageUrl` has three distinct states**, not just
+set/unset: omitted (`updateKioskProduct` leaves whatever's already there
+untouched), a string (a freshly-uploaded replacement), or `null`
+(explicitly cleared via `AdminKioskPage.tsx`'s own "Odstrániť obrázok"
+button, written as `deleteField()`). `createKioskProduct` only ever sees
+the first two (a brand-new product can't yet have an existing photo to
+leave alone or clear).
+
+**`storage.rules`** mirrors `firestore.rules`' `isOwnerOrAbove()` gate on
+`AdminKioskPage.tsx` itself (owner/superadmin only) via a cross-service
+`firestore.get()` read — Storage rules can't share helper functions with
+`firestore.rules`, so the role check is re-derived inline rather than
+imported. Read is fully public (no login) — the kiosk tablet and the
+public per-item QR buy page both need to show the photo with no session
+at all, same reasoning every other customer-facing asset in this app's
+Firestore rules is public-read. Also caps uploads at 5MB and requires an
+`image/*` content type, as a basic sanity guard rather than a security
+boundary.
+
+**Deploying this needs one extra one-time step** beyond the usual
+`firebase deploy --only functions`: `firebase deploy --only storage` (or
+`firebase deploy` with no `--only` flag) to push `storage.rules` — a
+plain frontend redeploy alone won't apply it, and uploads would otherwise
+fail against Storage's default (deny-all) rules.
+
+## Fixed: any paid kiosk purchase opened the entrance gate, not just an admission ticket
+
+Caught live during hardware bring-up of the ESP32 turnstile: scanning a
+real, paid, unused `KioskOrder` QR for a cup of tea (1 €) opened the gate
+exactly like a real ice-skating admission ticket would.
+`gateScanCheckIn`'s kiosk branch (`functions/src/gate.ts`) only ever
+checked "does this order exist, is it paid, is it unused" — never *what*
+was actually purchased. Since `KioskProduct` is one shared catalog
+covering both real admission items ("Verejné korčuľovanie", "Kurz
+korčuľovania") and plain merchandise/concessions ("Čaj", "Šiltovka",
+"Puk HK Sršne"), any paid order's receipt QR opened the physical door
+regardless of what was in the cart. The exact same gap existed a second
+time in the independent `CreditVoucher` system (loyalty credit-draw/
+card-voucher purchases, see the Loyalty program section — Fáza 3C/3B —
+which draws from this same `KioskProduct.variants` catalog): a voucher
+drawn for a cap was just as valid at the gate as one drawn for ice time.
+
+**`KioskProduct.grantsEntry?: boolean`** (`src/types/index.ts`) is the
+new owner-set flag — a checkbox on `AdminKioskPage.tsx`'s add/edit form
+("Táto položka oprávňuje na vstup na ľadovú plochu"), with a small
+"Vstup" badge on any product row that has it on. Missing/false is the
+safe default: **every existing product, including the real admission
+ones, reads as "does not grant entry" until an owner explicitly checks
+the box** — deliberately fail-closed rather than fail-open, the opposite
+of this app's usual "don't break already-live behavior" default, because
+here the safe failure mode is "a real ticket-holder's scan is briefly
+denied and gets noticed immediately" rather than "a tea unlocks the
+door silently." **Every deployment upgrading to this version needs the
+owner to open "Kiosk — položky a ceny" once and turn this on for
+whichever products are real admission tickets** — until that happens,
+nothing opens the gate via kiosk/credit-voucher purchases at all.
+
+The flag is snapshotted onto the actual ticket/order docs at
+purchase time rather than re-derived later, same "purchase-time
+snapshot" convention this app already uses for `productName`/
+`unitPrice` everywhere else:
+- **`KioskOrderLine.grantsEntry`** — snapshotted client-side when
+  `KioskPage.tsx`'s `addToCart` builds the cart line, from the already-
+  fetched `KioskProduct.grantsEntry`. Same trust level this order's
+  other client-asserted fields (`unitPrice`, `productName`) already
+  have — `kioskOrders`' `allow create: if true` rule never validated
+  those either, so this isn't a new weaker link.
+- **`CreditVoucher.grantsEntry`** — snapshotted **server-side**, a
+  strictly stronger guarantee than the kiosk order path above:
+  `findKioskVariant` (`functions/src/loyalty.ts`) now also returns the
+  live `KioskProduct.grantsEntry` it reads while resolving a variant,
+  threaded through `createVoucherDocsInTx` (the credit-draw path) and
+  through the `voucherOrders` handoff doc + `fulfillVoucherOrder` (the
+  card-payment path, both signed-in and guest checkout) — a card-paid
+  voucher's `grantsEntry` is never trusted from anything client-supplied
+  at all.
+
+**Enforcement, in both the automated and human-supervised paths**:
+`gateScanCheckIn`'s kiosk branch now also requires
+`order.lines.some(l => l.grantsEntry === true)`, and its credit-voucher
+branch requires `voucher.grantsEntry === true`, denying (`"0"`)
+otherwise — same transactional checks, just one more condition.
+`QrScanPage.tsx` (the staff phone-camera fallback) mirrors both checks:
+a kiosk order with no entry-granting line, or a voucher with
+`grantsEntry` unset/false, shows a plain warning
+(`qrScan.noEntryProduct`) in place of the "Mark present" button instead
+of letting staff check it in for rink entry.
+
+## Gate hardware test QR code
+
+Built while physically wiring up the W5500 Ethernet module on the
+turnstile — testing the real ESP32→`gateScanCheckIn` round trip
+previously meant going through an entire purchase flow just to get a
+real, valid, unused ticket QR, every single time. `GateTestCode`
+(`src/types/index.ts`, `src/lib/gateTestCodes.ts`) is a dedicated staff
+tool for this: owner/superadmin only — a new section at the bottom of
+`AdminQrPanel.tsx`, gated narrower than every other QR tool on that same
+page (`staff.role === 'owner' || 'superadmin'`, not the usual "any active
+staff role"), since this one's whole purpose is a repeatable
+gate-opening bypass.
+
+**Deliberately never consumed, unlike every other QR this app's gate
+recognizes.** `gateScanCheckIn` (`functions/src/gate.ts`) checks a scanned
+`/gate-test/:codeId/:token` URL against the matching `gateTestCodes/{id}`
+doc with a plain read-and-compare (`clubId`+`token` match, not expired)
+— no transaction, no status flip, nothing written back at all — so the
+exact same generated code can be scanned over and over while testing
+wiring/hardware, matching the explicit ask ("appka by tento QR kód
+registrovala vždy ako nepoužitý"). This branch is checked first, ahead of
+every real ticket/order/voucher type.
+
+**Still time-boxed, so it can't become a permanent backdoor.** Each
+generated code carries its own `expiresAt` (`GATE_TEST_CODE_VALIDITY_HOURS`,
+24) — `gateScanCheckIn` denies (`"0"`) once that's passed, same as it
+would for a garbled scan. The admin panel also shows a plain "Zmazať"
+button per code so an owner can revoke one immediately once a test
+session is done, rather than waiting out the 24 hours. `firestore.rules`'
+`gateTestCodes` rule is `isOwnerOrAbove()` for read/create/delete — no
+update rule at all, since a code is never edited, only (re)generated or
+deleted; `gateScanCheckIn` itself is Admin SDK and bypasses this
+entirely, same as reading every other collection it checks.
+
+## Header dropdown reorganized into 3 collapsible sections
+
+`HeaderMenu.tsx`'s dropdown had grown into one long flat list of 15+ nav
+links as more domains (tréningy, turnaje, rozvrh, voľné ľady, kiosk,
+pokladňa, odmeňovanie, predplatné, ...) each added their own entry over
+time — hard to scan even for a superadmin who sees every link, and most
+of it is dead weight for a plain public visitor who only ever sees a
+handful of those items anyway. Grouped into three collapsible sections,
+matching an explicit club request, in this fixed order:
+
+- **"Správa Areny"** (`nav.sectionManageArena`) — Spravovať tréningy,
+  Skenovať QR, Spravovať rozvrh, Rozvrh ihriska, Spravovať voľné ľady,
+  Kognitívny tréning, Spravovať turnaje, Cenník / Môj plán.
+- **"Digitálne služby"** (`nav.sectionDigitalServices`) — Kiosk —
+  položky a ceny, Digitálna pokladňa, Odmeňovací systém.
+- **"Pre verejnosť"** (`nav.sectionPublic`) — Tréningy, Turnaje,
+  Moja rezervácia.
+
+`Môj účet`/`Prihlásenie`, the install-app prompt, `ContactUsButton`, and
+`Odhlásiť sa` stay outside all three sections, unchanged in both
+position and behavior — personal/utility items, not club tools, same
+distinction a design mockup walked through with the club before this
+landed.
+
+**Each section is its own independent toggle, not an accordion.** Three
+separate `useState` booleans (`areaOpen`/`digitalOpen`/`publicOpen`) —
+more than one section can be open at once, since there was no request to
+make them mutually exclusive. State lives in `HeaderMenu` itself (not
+`localStorage`), so it naturally survives closing and reopening the
+dropdown within the same page visit (the component stays mounted in the
+header) but resets to its defaults on a fresh page load. "Pre verejnosť"
+defaults **open** (short, and the one section every visitor — logged in
+or not — actually sees); the two staff-only sections default **closed**,
+since the overwhelming majority of visitors (anyone without an ice-rink
+staff role) never see them rendered at all.
+
+**A section header renders only when it isn't empty**, not per-visitor
+role — `canSeeArenaSection`/`canSeeDigitalSection` are the broadest of
+each section's own items' existing checks (`canManageTrainings` for
+Areny; `assistant`/`owner`/`superadmin` — `DigitalCashRegisterPage.tsx`'s
+own gate — for Digitálne služby), so a header never shows with zero items
+underneath it. Every individual item kept its own original, more
+specific check completely unchanged (e.g. `canViewSubscription`'s
+owner/superadmin-only gate on Cenník/Kiosk/Odmeňovanie, the narrower
+isTrainer-or-owner-or-superadmin gate on Kognitívny tréning) — only the
+section *header's* visibility was coarsened to "is there anything in
+here for this account," never any one link's own access boundary. "Pre
+verejnosť" has no header-level gate at all, since none of its four links
+ever had one.
+
+Net access is therefore identical to before this change for every role —
+a plain public visitor still never sees "Správa Areny"/"Digitálne
+služby" rendered at all (not greyed out, simply absent, same as every
+individual link already behaved), and a signed-in assistant still sees
+exactly the same subset of items they always could, just now grouped
+under one collapsible header instead of interleaved into the flat list.
+
+**Follow-up: "Skenovať QR" moved from "Správa Areny" into "Digitálne
+služby".** Per explicit club request, no other change — the link keeps
+its original `canManageTrainings` gate untouched (training-registration
+check-in is still what it's for). Since that gate also admits a plain
+`isTrainer` account with no ice-rink staff role — broader than
+`canSeeDigitalSection`'s previous `assistant`/`owner`/`superadmin` check
+— `canSeeDigitalSection` itself became `canManageTrainings` too (now the
+broadest of this section's four items' checks), so a pure trainer with
+no staff role still sees the section header render for this one link,
+same "header only renders when non-empty" principle as before.
+
+**Follow-up: "Rozvrh ihriska" (the public `/rozvrh` link, previously in
+"Pre verejnosť") moved into "Správa Areny", gated behind
+`canManageTrainings`.** Per explicit club request — the owner doesn't
+want this board discoverable to the general public from the header,
+only to staff/trainers who actually use it for planning. This is purely
+a navigation-visibility change: `/rozvrh` itself is completely
+unchanged — still a public, no-login route, since the TV kiosk displays
+and every QR code pointing at it (the admin QR panel's own link,
+`RinkScheduleBoardPage.tsx`'s "View as screen" link, etc.) still need to
+reach it with no session at all. A signed-out visitor or a customer
+account with no ice-rink role simply no longer sees a link to it
+anywhere in the header; "Pre verejnosť" now lists three items instead of
+four.
+
+## Registration consent notice + self-service account deletion
+
+A club asked for every new customer account to confirm a plain-language
+data-processing notice at signup, and for the "you can cancel anytime"
+claim in that notice to actually be true — no self-service account
+deletion existed for customers at all before this (`deleteStaffAccount`,
+`functions/src/index.ts`, only ever covered `staff` accounts). Both
+landed together specifically so the notice never promises a capability
+the app doesn't actually have.
+
+**The notice itself** (`src/components/PrivacyConsentField.tsx`,
+`customer.consentTitle`/`consentText` in the i18n locales) is a checkbox
+on `CustomerSignupPage.tsx` — not an auto-opening modal the visitor must
+dismiss — with a "(zobraziť podmienky)" link that opens the full text in
+a popup; checking the box (directly, or via the popup's own "Rozumiem a
+súhlasím" button, which checks it and closes the popup in one tap) is
+what actually confirms it, and the submit button stays disabled until it
+is. States, in plain Slovak/English: registration is voluntary; data is
+used only within this app for the club's own purposes and never shared
+outside the organization or with third parties; the account can be
+cancelled at any time, which immediately and permanently erases every
+trace of it; and any remaining loyalty points/credit balance is
+forfeited (not paid out) to the club on cancellation. This is this
+session's own drafting of that policy, not reviewed by a lawyer — worth
+an actual legal review before relying on it, especially the
+forfeiture-of-paid-credit clause, which is a stronger claim than
+forfeiting free-earned points.
+
+`Customer.termsAcceptedAt`/`PendingCustomerSignup.termsAcceptedAt`
+(`src/types/index.ts`) is an ISO timestamp stamped by `AuthContext.
+customerSignup` the moment it runs — not passed in as a parameter — since
+`CustomerSignupPage.tsx` only ever calls it once the checkbox is checked,
+so "this function ran" already implies "consent was just given." Carried
+through finalize (the lazy pending→real `customers/{uid}` doc creation
+on first verified sign-in, see the Loyalty program section's Fáza 1
+notes) exactly like every other pending-signup field already is. Kept as
+proof the notice was shown and confirmed, never read back anywhere in
+the UI; unset on an account created before this field existed, with
+nothing re-prompting such an account to catch up.
+
+**Self-service deletion**: `deleteCustomerAccount`
+(`functions/src/loyalty.ts`, exported from `index.ts`) is a callable that
+always deletes the *caller's own* account (derived from `request.auth.
+uid` via the existing `requireCustomerCaller` helper — no target-uid
+parameter at all, unlike staff deletion, which only an owner/superadmin
+can do to someone else). One batch deletes the real `customers/{uid}`
+doc, every `loyaltyTransactions` row naming that uid (the audit trail —
+deleted outright, not anonymized-and-kept, per explicit "žiadna stopa"
+product direction), and a stray `pendingCustomerSignups/{uid}` doc if one
+somehow still exists; the Firebase Auth account is deleted last,
+tolerating (log-and-continue) an already-gone Auth user the same way
+`deleteStaffAccount` already tolerates one. A single customer's own
+transaction history is always small enough to fit Firestore's 500-write
+batch cap, so unlike the club-wide cleanup jobs elsewhere in this file,
+this needed no chunking.
+
+Deliberately does **not** touch `creditVouchers` naming that uid — an
+already-drawn or card-paid voucher is a real, independent entrance
+ticket (its own QR/token, possibly already scanned at the gate, or still
+a physically valid ticket someone paid real money for), not account data
+living only inside the `customers` doc; deleting an unused one on account
+deletion would void a ticket the customer already paid for. This mirrors
+`CreditVoucher`'s own existing `uid: 'guest'` case — a voucher routinely
+outlives the account (or lack of one) that created it.
+
+`lib/customers.ts`'s `deleteMyAccount()` is the thin client wrapper
+(`httpsCallable`, no arguments). `MyAccountPage.tsx` surfaces it as a
+plain red "Zmazať účet" link at the bottom of the existing account-
+details popup (`editDialogOpen`, the one showing name/email/phone/
+customer number) — clicking it swaps to a dedicated confirm `Dialog`
+restating the irreversibility/forfeiture consequences (not a bare
+`window.confirm()`, since what it says is exactly what the registration
+notice already promised and deserves the same visibility) with its own
+"Natrvalo zmazať účet" button; on success the page calls `logout()` and
+navigates to the hub home `/`.
+
 Do NOT write code yet. Inspect Arena-Srsnov and report: Firestore 
 schema/collections, calendar/booking component structure, registration 
 form patterns, email mechanism (provider/trigger/templates), Tailwind 

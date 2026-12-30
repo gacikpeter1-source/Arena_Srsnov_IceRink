@@ -162,51 +162,50 @@ function renderSlotCell(
                   wrapping raw text directly doesn't reliably clip/clamp in
                   practice, a real screenshot once showed a long team name
                   overflowing straight through the Time column instead.
-                  `line-clamp-3` (not `truncate`): a name/room value wraps
-                  across up to three lines rather than being cut to a
-                  single-line ellipsis — staff need to actually read the
-                  full value, not just recognize it was cut short. A real
-                  club name ("Tréning amatérskych hokejistov") or zone label
-                  ("Tretina k Rolbovni") still didn't fully fit at 2 lines,
-                  caught live the same way as the rest of this board's
-                  sizing; 3 lines is still a bound (not unlimited wrapping,
-                  so one outlier value can't blow out a row's height
-                  arbitrarily), just a more generous one. LATER_FONT_MAX_REM
-                  was trimmed to leave headroom for a genuinely 3-line
-                  row. */}
+                  Deliberately NO `line-clamp` on any cell in this row any
+                  more (an earlier version capped Name/Room/Zone at 2-3
+                  lines): a hard line-clamp doesn't just truncate the text
+                  visually, it caps the element's own rendered height at
+                  exactly N lines — which hides the overflow from
+                  RinkBoardColumn's own scrollHeight measurement below, so
+                  an unusually long value's extra lines were silently
+                  discarded on EVERY screen, not shrunk to fit on a smaller
+                  one. A real club asked specifically for "full text always
+                  visible, regardless of TV size" with other events
+                  shrinking to make room instead — removing the cap lets a
+                  long value wrap across as many lines as it genuinely
+                  needs, so that real height feeds into the existing
+                  measure-and-shrink loop and the rest of the "later" tier
+                  correctly scales down to compensate. */}
               {/* Team/Skupina (Name) is deliberately the one column that's
                   LARGER than the row's own base font (1.15em, vs. Zóna's
-                  0.6em and Time/Šatňa's 1em) — it's the single thing staff
+                  0.52em and Time/Šatňa's 1em) — it's the single thing staff
                   actually need to read from across the room, so it should
                   read as the most prominent text on the board, not just
                   "the same size as everything else". */}
               <span className={GRID_CELL}>
-                <span className="min-w-0 flex-1 line-clamp-3 leading-tight text-[1.15em]">
+                <span className="min-w-0 flex-1 leading-tight text-[1.15em]">
                   {it.label}
                   {it.liveScore ? ` (${it.liveScore})` : ''}
                 </span>
               </span>
               <span className={`${GRID_CELL_CENTER} ${GRID_DIVIDER} mono`}>{minutesToTime(slot.startMin)}</span>
               <span className={`${GRID_CELL_CENTER} ${GRID_DIVIDER}`}>
-                <span className="min-w-0 flex-1 line-clamp-2 leading-tight text-center">{roomValue ?? '—'}</span>
+                <span className="min-w-0 flex-1 leading-tight text-center">{roomValue ?? '—'}</span>
               </span>
               <span className={`${GRID_CELL_CENTER} ${GRID_DIVIDER}`}>
-                <span className="min-w-0 flex-1 line-clamp-2 leading-tight text-center">{awayRoomValue ?? '—'}</span>
+                <span className="min-w-0 flex-1 leading-tight text-center">{awayRoomValue ?? '—'}</span>
               </span>
               <span className={`flex items-center justify-center min-w-0 px-1 ${GRID_DIVIDER} overflow-hidden`}>
                 {it.zonePart && (
-                  // Same min-w-0 + flex-1 fix as the Name/Šatňa cells above —
-                  // without an explicit flex-grown width, -webkit-line-clamp
-                  // (a legacy box model) can't reliably tell where to wrap a
-                  // badge that's otherwise just sized to its own content.
-                  // A smaller, fixed 0.6em ratio (down from 0.7em) keeps the
+                  // Same min-w-0 + flex-1 fix as the Name/Šatňa cells above.
+                  // No `line-clamp` here either, same reasoning as Name above
+                  // (hides real overflow from the scrollHeight measurement).
+                  // A smaller, fixed 0.52em ratio (down from 0.7em) keeps the
                   // badge's own text decoupled from the row's base font size
-                  // — the narrowed 108px column (down from 125px) needs the
-                  // badge to stay compact even as LATER_FONT_MAX_REM grows,
-                  // or a long zone name ("Tretina k časomiere") clips
-                  // mid-word past the 3-line cap, caught live the same way
-                  // as every other width on this board.
-                  <span className="min-w-0 flex-1 line-clamp-3 rounded border border-current px-1.5 py-0.5 leading-tight text-[0.52em] font-bold text-center">
+                  // — the narrowed 98px column (down from 125px) needs the
+                  // badge to stay compact even as LATER_FONT_MAX_REM grows.
+                  <span className="min-w-0 flex-1 rounded border border-current px-1.5 py-0.5 leading-tight text-[0.52em] font-bold text-center">
                     {it.zoneLabel}
                   </span>
                 )}
@@ -246,6 +245,20 @@ function RinkBoardColumn({
   const containerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const lastItemsRef = useRef(items)
+  // Caps how many consecutive setScale adjustments this pass may make for
+  // one `items` generation — without this, a borderline case where shrinking
+  // the font causes a line-clamped name/room to unwrap (reducing scrollHeight
+  // more than the font change alone would) and growing it back wraps the
+  // same text again can bounce between the shrink/grow branches below
+  // forever, each bounce a fresh synchronous setState inside this very
+  // useLayoutEffect — exactly the pattern that hangs the tab or gets this
+  // whole app torn down by AppErrorBoundary (no error boundary existed
+  // before this fix, so a kiosk screen stuck like this had no way back
+  // except someone manually refreshing it). Past the cap, this just stops
+  // adjusting and accepts whatever scale it's already at, rather than
+  // spinning forever.
+  const attemptsRef = useRef(0)
+  const MAX_ADJUST_ATTEMPTS = 12
 
   const slots = groupIntoSlots(items)
   const liveSlots = slots.filter((s) => s.startMin <= nowMin)
@@ -261,17 +274,20 @@ function RinkBoardColumn({
   useLayoutEffect(() => {
     if (lastItemsRef.current !== items) {
       lastItemsRef.current = items
+      attemptsRef.current = 0
       if (scale !== 1) {
         setScale(1)
         return
       }
     }
+    if (attemptsRef.current >= MAX_ADJUST_ATTEMPTS) return
     const container = containerRef.current
     const list = listRef.current
     if (!container || !list) return
     const available = container.clientHeight
     const needed = list.scrollHeight
     if (needed > available + 1 && scale > 0.05) {
+      attemptsRef.current += 1
       const ratio = (available / needed) * 0.97
       setScale((s) => Math.max(0.05, Math.min(1, s * ratio)))
     } else if (needed < available * 0.92 && scale < 1) {
@@ -287,6 +303,7 @@ function RinkBoardColumn({
       // next cells also inside `needed`, so that naive ratio would
       // overshoot; damping lets repeated effect re-runs (same mechanism
       // the shrink branch already relies on) converge without oscillating.
+      attemptsRef.current += 1
       const slack = available / needed
       const growRatio = 1 + (slack - 1) * 0.5
       setScale((s) => Math.max(0.05, Math.min(1, s * growRatio)))

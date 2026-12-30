@@ -210,7 +210,7 @@ export default function BookingModal({
 
     return (
       <Dialog open={isOpen} onOpenChange={handleClose}>
-        <DialogContent className="bg-background-card max-w-md">
+        <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-white text-center text-2xl">{t('booking.seriesConfirmed')}</DialogTitle>
           </DialogHeader>
@@ -254,7 +254,7 @@ export default function BookingModal({
   if (result) {
     return (
       <Dialog open={isOpen} onOpenChange={handleClose}>
-        <DialogContent className="bg-background-card max-w-md">
+        <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-white text-center text-2xl">{t('booking.pendingTitle')}</DialogTitle>
           </DialogHeader>
@@ -282,7 +282,7 @@ export default function BookingModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
-      <DialogContent className="bg-background-card max-w-md">
+      <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="text-white text-xl">{t('booking.bookZone', { zone: localizedName(zone, i18n.language) })}</DialogTitle>
           <div className="text-text-muted text-sm mt-2">
@@ -334,8 +334,15 @@ export default function BookingModal({
               id="attendee-count"
               type="number"
               min={1}
-              value={attendeeCount}
-              onChange={(e) => setAttendeeCount(Math.max(1, parseInt(e.target.value, 10) || 1))}
+              // Deliberately NOT clamped to the real floor (1) on every
+              // keystroke — see TrainingRegistrationModal.tsx's matching
+              // field for why: a live clamp meant deleting the field's only
+              // digit immediately snapped it back to "1" before the user
+              // could type a replacement. The real floor is enforced on
+              // blur instead, so the field can sit genuinely empty mid-edit.
+              value={attendeeCount || ''}
+              onChange={(e) => setAttendeeCount(Math.max(0, parseInt(e.target.value, 10) || 0))}
+              onBlur={() => setAttendeeCount((c) => Math.max(1, c))}
               className="bg-background-dark border-border text-white max-w-[100px]"
             />
           </div>

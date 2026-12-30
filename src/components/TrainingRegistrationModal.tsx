@@ -1,19 +1,17 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { collection, getDocs, query, where } from 'firebase/firestore'
-import { db } from '@/lib/firebase'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
-import { registerForSession, registerForBundle, SessionUnavailableError } from '@/lib/training'
+import { registerForSession, registerForBundle, SessionUnavailableError, PAYMENT_PENDING_HOLD_MINUTES } from '@/lib/training'
+import { createTicketCheckoutSession } from '@/lib/payments'
+import { sendTrainingConfirmationEmail } from '@/lib/trainingConfirmationEmail'
 import {
   queueTrainingPendingConfirmationEmail,
   queueBundlePendingConfirmationEmail,
   queueTrainingWaitlistEmail,
-  queueBundleWaitlistEmail,
-  queueTrainingConfirmationEmail,
-  queueBundleConfirmationEmail
+  queueBundleWaitlistEmail
 } from '@/lib/email'
 import { isSupportedLanguage } from '@/i18n'
 import { Club, TrainingBundle, TrainingSeries, TrainingSession } from '@/types'
@@ -40,7 +38,14 @@ interface TrainingRegistrationModalProps {
 export default function TrainingRegistrationModal({ isOpen, onClose, club, session, bundle, series, asStaff }: TrainingRegistrationModalProps) {
   const { t, i18n } = useTranslation()
   const [formData, setFormData] = useState({ name: '', email: '', phone: '' })
+  // A free event just asks for a plain headcount (no reason to tell
+  // adults and children apart when there's no price difference) — see
+  // isPriced below for when the form switches to the adult/child split
+  // instead. attendeeCount itself is never its own state once priced;
+  // it's always adultCount + childCount, computed where needed.
   const [attendeeCount, setAttendeeCount] = useState(1)
+  const [adultCount, setAdultCount] = useState(1)
+  const [childCount, setChildCount] = useState(0)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<{ status: 'pending' | 'confirmed' | 'waitlist' } | null>(null)
@@ -50,11 +55,20 @@ export default function TrainingRegistrationModal({ isOpen, onClose, club, sessi
   // payments on — see CLAUDE.md's payment-scaffold note. Today that flag
   // stays off, so this branch never renders in production.
   const unitPrice = bundle ? bundle.price : session.price
-  const totalPrice = club.paymentsEnabled && unitPrice ? unitPrice * attendeeCount : null
+  const isPriced = club.paymentsEnabled && unitPrice != null
+  const unitChildPrice = (bundle ? bundle.childPrice : session.childPrice) ?? unitPrice ?? 0
+  const discountPercent = Math.min(100, Math.max(0, (bundle ? bundle.discountPercent : session.discountPercent) ?? 0))
+  const discountFactor = 1 - discountPercent / 100
+  const effectiveAttendeeCount = isPriced ? adultCount + childCount : attendeeCount
+  const adultLinePrice = unitPrice != null ? unitPrice * discountFactor : 0
+  const childLinePrice = unitChildPrice * discountFactor
+  const totalPrice = isPriced ? Math.round((adultCount * adultLinePrice + childCount * childLinePrice) * 100) / 100 : null
 
   const handleClose = () => {
     setFormData({ name: '', email: '', phone: '' })
     setAttendeeCount(1)
+    setAdultCount(1)
+    setChildCount(0)
     setError(null)
     setResult(null)
     onClose()
@@ -74,29 +88,24 @@ export default function TrainingRegistrationModal({ isOpen, onClose, club, sessi
           phone: formData.phone,
           instantConfirm: asStaff,
           language: lang,
-          attendeeCount,
-          paymentsEnabled: club.paymentsEnabled
+          attendeeCount: effectiveAttendeeCount,
+          ...(isPriced ? { adultCount, childCount } : {}),
+          paymentsEnabled: club.paymentsEnabled,
+          pendingHoldMinutes: totalPrice != null ? PAYMENT_PENDING_HOLD_MINUTES : undefined
         })
+        // A priced registration (customer, not staff — see asStaff's own
+        // doc comment) redirects to Stripe Checkout instead of sending any
+        // email here: the webhook (functions/src/payments.ts) is the only
+        // thing that ever queues the real confirmation email, once payment
+        // actually succeeds. A waitlisted registration is excluded on
+        // purpose — there's no guaranteed spot yet to charge for.
+        if (!asStaff && totalPrice != null && registered.status !== 'waitlist') {
+          const url = await createTicketCheckoutSession({ clubId: club.id, kind: 'bundle', registrationId: registered.id })
+          window.location.href = url
+          return
+        }
         if (registered.status === 'confirmed') {
-          const sessionsSnap = await getDocs(query(collection(db, 'trainingSessions'), where('bundleId', '==', bundle.id)))
-          const bundleSessions = sessionsSnap.docs
-            .map((d) => d.data() as TrainingSession)
-            .sort((a, b) => (a.date === b.date ? a.startTime.localeCompare(b.startTime) : a.date.localeCompare(b.date)))
-          await queueBundleConfirmationEmail(
-            club,
-            {
-              registrationId: registered.id,
-              cancellationToken: registered.cancellationToken,
-              confirmationCode: registered.confirmationCode,
-              title: bundle.title,
-              trainerName: bundle.trainerName,
-              name: formData.name,
-              email: formData.email,
-              sessions: bundleSessions.map((s) => ({ date: s.date, startTime: s.startTime, durationMinutes: s.durationMinutes }))
-            },
-            window.location.origin,
-            lang
-          )
+          await sendTrainingConfirmationEmail({ clubId: club.id, kind: 'bundle', registrationId: registered.id })
         } else if (registered.status === 'pending') {
           await queueBundlePendingConfirmationEmail(
             club,
@@ -118,26 +127,20 @@ export default function TrainingRegistrationModal({ isOpen, onClose, club, sessi
           timezone: club.timezone,
           instantConfirm: asStaff,
           language: lang,
-          attendeeCount,
-          paymentsEnabled: club.paymentsEnabled
+          attendeeCount: effectiveAttendeeCount,
+          ...(isPriced ? { adultCount, childCount } : {}),
+          paymentsEnabled: club.paymentsEnabled,
+          pendingHoldMinutes: totalPrice != null ? PAYMENT_PENDING_HOLD_MINUTES : undefined
         })
+        // See the bundle branch above for why a priced, non-staff,
+        // non-waitlisted registration redirects instead of emailing here.
+        if (!asStaff && totalPrice != null && registered.status !== 'waitlist') {
+          const url = await createTicketCheckoutSession({ clubId: club.id, kind: 'session', registrationId: registered.id })
+          window.location.href = url
+          return
+        }
         if (registered.status === 'confirmed') {
-          await queueTrainingConfirmationEmail(
-            club,
-            {
-              registrationId: registered.id,
-              cancellationToken: registered.cancellationToken,
-              confirmationCode: registered.confirmationCode,
-              date: session.date,
-              startTime: session.startTime,
-              durationMinutes: session.durationMinutes,
-              trainerName: session.trainerName ?? '',
-              name: formData.name,
-              email: formData.email
-            },
-            window.location.origin,
-            lang
-          )
+          await sendTrainingConfirmationEmail({ clubId: club.id, kind: 'session', registrationId: registered.id })
         } else if (registered.status === 'pending') {
           await queueTrainingPendingConfirmationEmail(
             club,
@@ -169,7 +172,7 @@ export default function TrainingRegistrationModal({ isOpen, onClose, club, sessi
       : 'trainingRegistration.waitlistNotice'
     return (
       <Dialog open={isOpen} onOpenChange={handleClose}>
-        <DialogContent className="bg-background-card max-w-md">
+        <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="text-white text-center text-2xl">{t(titleKey)}</DialogTitle>
           </DialogHeader>
@@ -184,7 +187,7 @@ export default function TrainingRegistrationModal({ isOpen, onClose, club, sessi
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
-      <DialogContent className="bg-background-card max-w-md">
+      <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="text-white text-lg">
             {bundle ? bundle.title : series ? series.title : t('trainingRegistration.title')}
@@ -209,22 +212,67 @@ export default function TrainingRegistrationModal({ isOpen, onClose, club, sessi
             <Label htmlFor="training-phone" className="text-white">{t('common.phone')}</Label>
             <Input id="training-phone" type="tel" required value={formData.phone} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} className="bg-background-dark border-border text-white" />
           </div>
-          <div>
-            <Label htmlFor="training-attendee-count" className="text-white">{t('booking.attendeeCount')}</Label>
-            <Input
-              id="training-attendee-count"
-              type="number"
-              min={1}
-              value={attendeeCount}
-              onChange={(e) => setAttendeeCount(Math.max(1, parseInt(e.target.value, 10) || 1))}
-              className="bg-background-dark border-border text-white max-w-[100px]"
-            />
-          </div>
+          {isPriced ? (
+            <div className="flex gap-3">
+              <div>
+                <Label htmlFor="training-adult-count" className="text-white">{t('trainingRegistration.adultCount')}</Label>
+                <Input
+                  id="training-adult-count"
+                  type="number"
+                  min={0}
+                  // Shows blank rather than "0" so clearing the field to type
+                  // a new number (e.g. replacing the default "1") actually
+                  // empties it instead of the field snapping straight back to
+                  // a digit on every keystroke — see onChange's own comment.
+                  value={adultCount || ''}
+                  onChange={(e) => setAdultCount(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                  className="bg-background-dark border-border text-white max-w-[100px]"
+                />
+              </div>
+              <div>
+                <Label htmlFor="training-child-count" className="text-white">{t('trainingRegistration.childCount')}</Label>
+                <Input
+                  id="training-child-count"
+                  type="number"
+                  min={0}
+                  value={childCount || ''}
+                  onChange={(e) => setChildCount(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                  className="bg-background-dark border-border text-white max-w-[100px]"
+                />
+              </div>
+            </div>
+          ) : (
+            <div>
+              <Label htmlFor="training-attendee-count" className="text-white">{t('booking.attendeeCount')}</Label>
+              <Input
+                id="training-attendee-count"
+                type="number"
+                min={1}
+                // Deliberately NOT clamped to the real floor (1) on every
+                // keystroke — a live clamp meant deleting the field's only
+                // digit immediately snapped it back to "1" before the user
+                // could type a replacement, forcing an awkward "type the new
+                // digit in front, then delete the old one" workaround. The
+                // real floor is enforced on blur instead, so the field can
+                // sit genuinely empty mid-edit.
+                value={attendeeCount || ''}
+                onChange={(e) => setAttendeeCount(Math.max(0, parseInt(e.target.value, 10) || 0))}
+                onBlur={() => setAttendeeCount((c) => Math.max(1, c))}
+                className="bg-background-dark border-border text-white max-w-[100px]"
+              />
+            </div>
+          )}
+          {isPriced && (
+            <div className="text-text-secondary text-sm space-y-0.5">
+              {adultCount > 0 && <p>{t('trainingRegistration.priceAdultLine', { count: adultCount, price: adultLinePrice.toFixed(2) })}</p>}
+              {childCount > 0 && <p>{t('trainingRegistration.priceChildLine', { count: childCount, price: childLinePrice.toFixed(2) })}</p>}
+            </div>
+          )}
           {totalPrice != null && (
-            <p className="text-text-secondary text-sm">{t('trainingRegistration.totalPrice', { amount: totalPrice.toFixed(2) })}</p>
+            <p className="text-text-secondary text-sm font-semibold">{t('trainingRegistration.totalPrice', { amount: totalPrice.toFixed(2) })}</p>
           )}
           <DialogFooter>
-            <Button type="submit" disabled={submitting} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground">
+            <Button type="submit" disabled={submitting || effectiveAttendeeCount < 1} className="w-full bg-primary hover:bg-primary-gold text-primary-foreground">
               {submitting ? t('trainingRegistration.submitting') : t('trainingRegistration.submit')}
             </Button>
           </DialogFooter>

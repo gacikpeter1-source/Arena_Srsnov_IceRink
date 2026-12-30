@@ -87,7 +87,13 @@ export default function CognitiveTrainingPage() {
     return computeCurrentPhase(session.phases, startAt, localNowMs(clockOffsetMs))
   }, [session, clockOffsetMs, nowTick])
 
-  if (staff && !staff.isTrainer) {
+  // isTrainer, OR owner/superadmin (same "full control" extension the
+  // training domain's own session-creation tool already grants them —
+  // see TrainerDashboardPage.tsx's isOwnerOrSuperadmin) — a plain
+  // assistant with no isTrainer flag still has no reason to run a
+  // cognitive drill, so that case alone stays blocked.
+  const isOwnerOrSuperadmin = staff?.role === 'owner' || staff?.role === 'superadmin'
+  if (staff && !staff.isTrainer && !isOwnerOrSuperadmin) {
     return <Navigate to="/admin" replace />
   }
 
@@ -152,6 +158,21 @@ export default function CognitiveTrainingPage() {
     <div className="content-container py-6 space-y-6 max-w-md mx-auto">
       <BackButton fallback="/admin/treningy" />
       <h1 className="text-2xl font-bold text-white">{t('cognitiveTraining.title')}</h1>
+
+      {/* A fixed, no-pairing-needed URL every TV in the room opens once and
+          leaves open — it auto-follows whatever session this page starts
+          next (see CognitiveTvPage's static mode), so this link is shown
+          unconditionally here rather than only once a session exists. */}
+      <Card className="arena-card">
+        <CardContent className="py-4 space-y-2">
+          <Button asChild variant="outline" className="w-full border-border text-white">
+            <a href="/treningy/kognitivny-tv" target="_blank" rel="noopener noreferrer">
+              {t('cognitiveTraining.openTv')}
+            </a>
+          </Button>
+          <p className="text-xs text-text-muted text-center">{t('cognitiveTraining.openTvHint')}</p>
+        </CardContent>
+      </Card>
 
       {!session && (
         <Card className="arena-card">

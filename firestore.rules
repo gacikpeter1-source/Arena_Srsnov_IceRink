@@ -137,6 +137,90 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
+    // Loyalty program, Fáza 1: customer accounts — a real login, but a
+    // fully separate identity from `staff` (see Customer in
+    // src/types/index.ts). No roster/public read at all — unlike
+    // `staff`, nobody but the customer themselves ever needs to see this
+    // doc in this phase.
+    match /customers/{uid} {
+      // Self-registration: create your OWN doc only.
+      allow create: if isSignedIn() && request.auth.uid == uid
+        && request.resource.data.uid == uid;
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      // Scoped to profile fields only. Once loyalty points/credit land on
+      // this doc (Fáza 2), a customer must never be able to grant
+      // themselves points by writing straight to their own doc — that
+      // will need a narrower rule (or a Cloud Function) by then, not a
+      // wider one.
+      allow update: if isSignedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone']);
+    }
+
+    // Loyalty program, Fáza 1: a signup that hasn't verified its e-mail
+    // yet (see Customer/PendingCustomerSignup in src/types/index.ts and
+    // AuthContext.tsx's customerSignup/onAuthStateChanged) — never
+    // updated, only created at signup and deleted once finalized into a
+    // real `customers` doc (by the owning client) or cleaned up after 7
+    // days if still unverified (by `cleanupUnverifiedCustomerSignups`,
+    // Admin SDK, bypasses this rule).
+    match /pendingCustomerSignups/{uid} {
+      allow create: if isSignedIn() && request.auth.uid == uid
+        && request.resource.data.uid == uid;
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Loyalty program, Fáza 2: a balance's own audit trail. Every write
+    // goes through an Admin-SDK Cloud Function (functions/src/loyalty.ts),
+    // which bypasses these rules entirely — `allow write: if false` here
+    // isn't a mistake, it's the point: a client can never forge its own
+    // transaction history, only ever read it (own rows only).
+    match /loyaltyTransactions/{id} {
+      allow read: if isSignedIn() && request.auth.uid == resource.data.uid;
+      allow write: if false;
+    }
+
+    // drawCreditVoucher (functions/src/loyalty.ts, Admin SDK) is the only
+    // writer for creation, balance-affecting fields, and the 48h-expiry
+    // refund job — same "client can never forge this" reasoning as
+    // loyaltyTransactions above. Read is public, not scoped to the owning
+    // customer, because the entrance scanner (QrScanPage.tsx, staff) and
+    // the ESP32 gate need to look a voucher up by its scanned id without
+    // being signed in as its own customer — same trust boundary every
+    // other emailed id+token pair in this app already uses (the token
+    // field is the real secret, checked before any action, not the read
+    // rule). The one client-writable exception mirrors kioskOrders' own
+    // one-time check-in rule exactly: staff may flip an active voucher to
+    // 'used' and stamp who/when, nothing else, ever.
+    match /creditVouchers/{id} {
+      allow read: if true;
+      allow create: if false;
+      allow update: if (isTrainer() || isStaffMember())
+        && resource.data.status == 'active'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'checkedInAt', 'checkedInBy'])
+        && request.resource.data.status == 'used';
+      allow delete: if false;
+    }
+
+    // A pending/paid card purchase of entrance vouchers (Fáza 3B) — purely
+    // an internal handoff between createVoucherCheckoutSession and the
+    // Stripe webhook (both Admin SDK, functions/src/loyalty.ts/
+    // payments.ts). Never read by the client at all (unlike kioskOrders,
+    // which the kiosk's own return-screen reads directly) — the customer
+    // already has an email on file, so the deliverable is that email, not
+    // a page reading this doc back.
+    match /voucherOrders/{id} {
+      allow read, write: if false;
+    }
+
+    // A pending/paid card top-up of a customer's own `credit` balance (no
+    // voucher involved) — same internal-handoff-only reasoning as
+    // voucherOrders above, between createCreditTopUpCheckoutSession and
+    // the Stripe webhook (both Admin SDK).
+    match /creditTopUpOrders/{id} {
+      allow read, write: if false;
+    }
+
     // Bookings: publicly creatable (anonymous booking, no login required)
     // and publicly readable so a customer can look themselves up by
     // confirmation code + email, or via their emailed cancel-link token.
@@ -204,6 +288,16 @@ service cloud.firestore {
       allow update: if
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expiresAt']) && !('expiresAt' in request.resource.data))
         || ('expiresAt' in resource.data && resource.data.expiresAt < request.time);
+      // Staff/trainer: full overwrite rights, even over a still-valid lock —
+      // backs CreateBookingInput.allowOverlap (lib/bookings.ts), which
+      // lib/rinkSchedule.ts always sets so staff can stack several
+      // standing-schedule entries onto the same rink/zone/time. The
+      // client-side `allowOverlap` flag alone was never enough — it only
+      // skips createBooking's own SlotUnavailableError throw, it doesn't
+      // change what these rules themselves allow, so this branch is what
+      // actually lets that overwrite commit (this was missing entirely
+      // until a real "Opakovať" click on an overlapping slot hit a 403).
+      allow update: if isTrainer() || isStaffMember();
     }
 
     // ---------------------------------------------------------------
@@ -320,6 +414,15 @@ service cloud.firestore {
       // may not be the trainer running that particular session.
       allow update: if isStaffMember()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['attendance']);
+      // Per-person QR-scan check-in (markSessionTicketCheckIn) — a second,
+      // separate write from the whole-registration `attendance` field above
+      // (see that function's own comment), so this needs its own additive
+      // rule rather than widening the existing attendance-only one.
+      allow update: if isTrainer()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ticketCheckIns'])
+        && get(/databases/$(database)/documents/trainingSessions/$(resource.data.sessionId)).data.trainerId == request.auth.uid;
+      allow update: if isStaffMember()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ticketCheckIns']);
       allow update: if isOwnerOrAbove();
     }
 
@@ -347,7 +450,25 @@ service cloud.firestore {
       // See the matching entrance QR-scan note on trainingRegistrations above.
       allow update: if isStaffMember()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['attendanceBySession']);
+      // See the matching per-person QR-scan note on trainingRegistrations above.
+      allow update: if isTrainer()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ticketCheckInsBySession'])
+        && get(/databases/$(database)/documents/trainingBundles/$(resource.data.bundleId)).data.trainerId == request.auth.uid;
+      allow update: if isStaffMember()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ticketCheckInsBySession']);
       allow update: if isOwnerOrAbove();
+    }
+
+    // One doc per club — a fire-and-forget signal QrScanPage.tsx writes
+    // right after a successful entrance scan, picked up by the gateStatus
+    // Cloud Function (functions/src/gate.ts) that the ESP32 turnstile
+    // controller polls. Nothing here is itself a security boundary (the
+    // real "is this ticket valid" check already happened before this
+    // write) — write access is just scoped to the same roles that can use
+    // the scanner at all. No client ever reads this back, only the Cloud
+    // Function (Admin SDK, bypasses rules), so there's no read rule.
+    match /gateTriggers/{clubId} {
+      allow write: if isTrainer() || isStaffMember();
     }
 
     // A participant who showed up without registering — informal log,
@@ -443,6 +564,65 @@ service cloud.firestore {
       allow create, update, delete: if isTrainer() || isStaffMember();
     }
 
+    // Entrance kiosk's self-service ticket catalog (see KioskProduct in
+    // src/types/index.ts) — public read (the kiosk tablet has no login),
+    // but writes are owner/superadmin-only, per explicit product direction
+    // ("v Kiosk backende bude nastavovať majiteľ ceny a lístky") — narrower
+    // than freeIceSlots/rinkScheduleEntries above, which also trust a plain
+    // assistant/trainer.
+    match /kioskProducts/{id} {
+      allow read: if true;
+      allow create, update, delete: if isOwnerOrAbove();
+    }
+
+    // One kiosk purchase (see KioskOrder in src/types/index.ts) — created
+    // public/no-login by the kiosk itself, same trust level as a customer
+    // booking. Public read, same convention as trainingRegistrations above
+    // (the kiosk's own success screen polls this doc by its own Firestore
+    // auto-id — effectively unguessable — the same de facto "proof this is
+    // yours" this app accepts everywhere else). `status` only ever moves
+    // 'pending' -> 'paid' via the Stripe webhook's Admin SDK write (bypasses
+    // rules entirely), so there is no client-writable update path at all.
+    match /kioskOrders/{id} {
+      allow read: if true;
+      allow create: if true;
+      // Entrance QR-scan check-in fallback (QrScanPage.tsx) — same staff
+      // roles that page already gates scanning on for training tickets
+      // (isTrainer() included only because that page doesn't branch its
+      // access check by ticket kind, same pre-existing shared-page
+      // property, not something new to kiosk tickets specifically). Can
+      // only ever set checkedInAt/checkedInBy once, on an already-paid
+      // order — mirrors the primary ESP32 gate path's own one-time
+      // transactional check in functions/src/gate.ts.
+      allow update: if (isTrainer() || isStaffMember())
+        && resource.data.status == 'paid'
+        && !('checkedInAt' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checkedInAt', 'checkedInBy']);
+      allow delete: if false;
+    }
+
+    // Staff-managed "call this number" QR codes (see PhoneQrCode in
+    // src/types/index.ts) — public read since the striedačka TV board that
+    // displays them has no login, writes restricted to the same ice-rink
+    // staff roles the rest of AdminQrPanel.tsx's admin-only QR tools already
+    // require (no isTrainer() branch — this lives in the ice-rink admin
+    // area, not the training domain).
+    match /phoneQrCodes/{id} {
+      allow read: if true;
+      allow create, update, delete: if isStaffMember();
+    }
+
+    // A short-lived QR an owner/superadmin can generate (AdminQrPanel.tsx)
+    // purely to exercise the physical ESP32 turnstile gate without a real
+    // purchase/registration first — see GateTestCode in src/types/index.ts
+    // and gateScanCheckIn (functions/src/gate.ts, Admin SDK, bypasses
+    // these rules entirely) for the full reasoning. Owner/superadmin only
+    // — deliberately narrower than every other QR tool on that same page,
+    // since this one's whole point is a repeatable gate-opening bypass.
+    match /gateTestCodes/{id} {
+      allow read, create, delete: if isOwnerOrAbove();
+    }
+
     // ---------------------------------------------------------------
     // Cognitive training ("Kognitívny tréning") — see src/types/index.ts
     // for the full data model rationale. The TV screen has no login, so
@@ -460,9 +640,9 @@ service cloud.firestore {
     // trainer running their own drill.
     match /cognitiveSessions/{sessionId} {
       allow read: if true;
-      allow create: if isTrainer() && request.resource.data.trainerId == request.auth.uid;
-      allow update: if isTrainer() && resource.data.trainerId == request.auth.uid;
-      allow delete: if isTrainer() && resource.data.trainerId == request.auth.uid;
+      allow create: if (isTrainer() || isOwnerOrAbove()) && request.resource.data.trainerId == request.auth.uid;
+      allow update: if (isTrainer() || isOwnerOrAbove()) && resource.data.trainerId == request.auth.uid;
+      allow delete: if (isTrainer() || isOwnerOrAbove()) && resource.data.trainerId == request.auth.uid;
     }
 
     // The correct answers for a session's plan — deliberately NOT public:

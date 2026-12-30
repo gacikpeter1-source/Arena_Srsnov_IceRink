@@ -9,13 +9,37 @@ import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
+import Stripe from "stripe";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { defineSecret } from "firebase-functions/params";
 import * as logger from "firebase-functions/logger";
 import * as nodemailer from "nodemailer";
 import * as XLSX from "xlsx";
 import { getGameGenerator } from "./cognitiveGames/registry";
-import { buildPlanFromTasks, totalPlanDurationMs } from "./cognitiveGames/engine";
+import { buildPlanFromTasks, buildIntervalPlanFromTasks, totalPlanDurationMs } from "./cognitiveGames/engine";
+export {
+  createTicketCheckoutSession,
+  stripeWebhook,
+  sendTrainingConfirmationEmail,
+  createKioskCheckoutSession,
+  sendKioskOrderEmail,
+  createKioskTerminalConnectionToken,
+  createKioskTerminalPaymentIntent
+} from "./payments";
+export { gateStatus, gateScanCheckIn } from "./gate";
+export {
+  addLoyaltyPoints,
+  redeemLoyaltyPoints,
+  topUpCredit,
+  transferCredit,
+  drawCreditVoucher,
+  drawCreditVoucherAsStaff,
+  expireCreditVouchers,
+  createVoucherCheckoutSession,
+  createGuestVoucherCheckoutSession,
+  createCreditTopUpCheckoutSession,
+  deleteCustomerAccount
+} from "./loyalty";
 
 initializeApp();
 
@@ -28,6 +52,11 @@ initializeApp();
 const smtpUri = defineSecret("SMTP_URI");
 const mailFrom = defineSecret("MAIL_FROM");
 
+// Platform-level Stripe Connect secret key — used only to exchange an
+// OAuth authorization code for a club's connected account id below.
+// Set via: firebase functions:secrets:set STRIPE_SECRET_KEY
+const stripeSecretKey = defineSecret("STRIPE_SECRET_KEY");
+
 export const sendQueuedMail = onDocumentCreated(
   { document: "mail/{mailId}", secrets: [smtpUri, mailFrom] },
   async (event) => {
@@ -37,7 +66,12 @@ export const sendQueuedMail = onDocumentCreated(
     const data = snap.data() as {
       to?: string;
       message?: { subject?: string; html?: string };
-      attachments?: { filename: string; content: string; contentType: string }[];
+      // `encoding` is optional and only ever set by a binary (base64)
+      // attachment (e.g. payments.ts's PDF ticket) — nodemailer passes it
+      // straight through to decode the content correctly; a plain-text
+      // attachment (e.g. an .ics calendar invite) omits it and nodemailer
+      // treats `content` as literal text, same as before this field existed.
+      attachments?: { filename: string; content: string; contentType: string; encoding?: string }[];
       delivery?: unknown;
     };
 
@@ -176,8 +210,10 @@ export const startCognitiveSession = onCall(async (request) => {
 
   const db = getFirestore();
   const staffSnap = await db.doc(`staff/${callerUid}`).get();
-  if (staffSnap.data()?.isTrainer !== true) {
-    throw new HttpsError("permission-denied", "Only a trainer can start a cognitive training session.");
+  const staffData = staffSnap.data();
+  const isOwnerOrSuperadmin = staffData?.role === "owner" || staffData?.role === "superadmin";
+  if (staffData?.isTrainer !== true && !isOwnerOrSuperadmin) {
+    throw new HttpsError("permission-denied", "Only a trainer (or owner/superadmin) can start a cognitive training session.");
   }
 
   const sessionRef = db.doc(`cognitiveSessions/${sessionId}`);
@@ -199,9 +235,17 @@ export const startCognitiveSession = onCall(async (request) => {
   }
 
   const config = session.config ?? {};
-  const pauseDurationMs = (Number(config.pauseDurationSeconds) || COGNITIVE_DEFAULT_PAUSE_SECONDS) * 1000;
   const tasks = generator.generate(config, Math.random);
-  const { phases, answers } = buildPlanFromTasks(tasks, pauseDurationMs);
+  // An "interval"-style game (mathProblem, mathFormulas, circleCounting —
+  // see CognitiveGameGenerator plugins and engine.ts's IntervalConfig)
+  // marks its config with intervalCount/intervalDurationSeconds; its tasks
+  // are already flagged roundEnd and want a rest only at round boundaries.
+  // Anything else (the randomNumber demo game, or an old session predating
+  // this config shape) keeps the original one-pause-after-every-task plan.
+  const isIntervalConfig = typeof config.intervalCount === "number" && typeof config.intervalDurationSeconds === "number";
+  const { phases, answers } = isIntervalConfig
+    ? buildIntervalPlanFromTasks(tasks, (Number(config.restDurationSeconds) || 0) * 1000)
+    : buildPlanFromTasks(tasks, (Number(config.pauseDurationSeconds) || COGNITIVE_DEFAULT_PAUSE_SECONDS) * 1000);
   const totalDurationMs = totalPlanDurationMs(phases);
   const startAtMs = Date.now() + COGNITIVE_COUNTDOWN_MS;
 
@@ -225,12 +269,27 @@ export const startCognitiveSession = onCall(async (request) => {
 // "Rink team schedule" > "Fáza 3: cleanup" note) — an explicit, scoped
 // exception to this app's usual soft-cancel/keep-history stance: a club
 // operator asked for old rink-schedule occurrences to be hard-deleted
-// once they're a couple hours old ("nepotrebuje tieto dáta"), unlike ice
-// bookings made directly by a customer, training sessions, or tournament
-// matches, none of which this job touches. Runs every 30 minutes so a
-// finished occurrence disappears reasonably close to, not long after, the
-// grace window below.
-const RINK_SCHEDULE_CLEANUP_DELAY_HOURS = 2;
+// once they're old, unlike ice bookings made directly by a customer,
+// training sessions, or tournament matches, none of which this job
+// touches. Runs every 30 minutes so a finished occurrence disappears
+// reasonably close to, not long after, the grace window below.
+//
+// This delay used to be a much more aggressive 2 hours ("nepotrebuje
+// tieto dáta") — but that was purely a database-hygiene number, not a UI
+// one: the admin list (RinkSchedulePage.tsx) already hides anything past
+// ADMIN_VISIBILITY_CUTOFF_HOURS (1 hour, display-only — see
+// isPastAdminVisibilityCutoff in src/lib/bookings.ts) regardless of
+// whether the underlying doc still physically exists, so 2 hours vs. 60
+// days was never visible to staff either way. It WAS visible to
+// sendMonthlyRinkUtilizationReport below, though: that report only runs
+// on the 1st of the following month, by which point a booking deleted
+// after just 2 hours had already been gone for weeks — every one-off or
+// bounded (non-"donekonečna") rink-schedule entry was silently invisible
+// to the monthly report, undercounting real ice usage. Reusing
+// DATA_RETENTION_DAYS (shared with cleanupOldBookings/
+// cleanupOldFreeIceSlots below) closes that gap for free.
+const DATA_RETENTION_DAYS = 60; // see cleanupOldBookings's own doc comment further below for the full shared rationale
+const RINK_SCHEDULE_CLEANUP_DELAY_HOURS = DATA_RETENTION_DAYS * 24;
 const CLEANUP_BATCH_LIMIT = 400; // Firestore batches cap at 500 writes.
 
 function bookingEndMillis(booking: Record<string, unknown>): number | null {
@@ -243,6 +302,7 @@ function bookingEndMillis(booking: Record<string, unknown>): number | null {
 export const cleanupFinishedRinkScheduleEntries = onSchedule("every 30 minutes", async () => {
   const db = getFirestore();
   const cutoff = Date.now() - RINK_SCHEDULE_CLEANUP_DELAY_HOURS * 60 * 60 * 1000;
+  const timezoneFor = makeTimezoneLookup(db);
 
   const entriesSnap = await db.collection("rinkScheduleEntries").get();
 
@@ -265,15 +325,16 @@ export const cleanupFinishedRinkScheduleEntries = onSchedule("every 30 minutes",
     const entry = entryDoc.data();
 
     // A repeatForever entry (see RinkScheduleEntry's own doc comment in
-    // src/types/index.ts) is deliberately NOT covered by this 2-hour
-    // delete — topUpForeverRinkScheduleEntries below keeps creating new
-    // occurrences indefinitely, so "every occurrence gone" never
+    // src/types/index.ts) is deliberately NOT covered by this entry-doc
+    // deletion path — topUpForeverRinkScheduleEntries below keeps creating
+    // new occurrences indefinitely, so "every occurrence gone" never
     // naturally happens here, and the entry doc should never be deleted
     // except by an explicit "Zmazať celú sériu". Its old occurrence
-    // Bookings still get cleaned up eventually, just by the much longer
-    // 60-day cleanupOldBookings job instead (matching what staff were
-    // actually told to expect for this mode: data stays ~2 months, not
-    // 2 hours).
+    // Bookings still get cleaned up individually, just by the general
+    // cleanupOldBookings job below (same DATA_RETENTION_DAYS window as
+    // everything else now) rather than this job's own "all occurrences
+    // gone" batch logic, which would never fire for an entry that's
+    // perpetually topped back up.
     if (entry.repeatForever === true) continue;
 
     if (typeof entry.bookingId === "string") {
@@ -323,8 +384,25 @@ export const cleanupFinishedRinkScheduleEntries = onSchedule("every 30 minutes",
       }
       continue;
     }
-    // An entry with neither field set shouldn't exist — not this job's
-    // problem to fix, so it's left alone rather than guessed at.
+    if (entry.isInformational === true) {
+      // Deliberately no Booking at all (see RinkScheduleEntry.isInformational's
+      // own doc comment in src/types/index.ts) — just the entry doc itself,
+      // aged out the same RINK_SCHEDULE_CLEANUP_DELAY_HOURS after its own
+      // stored date/startTime/durationMinutes, computed here (not read off
+      // a startAtUtc field, since there's no Booking to have stamped one)
+      // via the same per-club timezone lookup/conversion the FreeIceSlot
+      // cleanup job below already uses for the same reason.
+      const timeZone = await timezoneFor(entry.clubId as string);
+      const endMillis = zonedTimeToUtc(entry.date as string, entry.startTime as string, timeZone).getTime() + (entry.durationMinutes as number) * 60_000;
+      if (endMillis <= cutoff) {
+        await queueDelete(entryDoc.ref);
+        deletedEntries++;
+      }
+      continue;
+    }
+
+    // An entry with none of the above fields set shouldn't exist — not
+    // this job's problem to fix, so it's left alone rather than guessed at.
   }
 
   if (opsInBatch > 0) {
@@ -673,15 +751,15 @@ export const topUpForeverRinkScheduleEntries = onSchedule("every 24 hours", asyn
 
 // Permanently deletes any Booking doc — regardless of which domain created
 // it (a direct customer /book reservation, a rink-schedule-tool entry, or a
-// tournament match's blocksIce reservation) — once it's this many days past
-// its own end time. A rink-schedule-sourced booking is normally already long
-// gone well before this (cleanupFinishedRinkScheduleEntries above deletes
-// those within RINK_SCHEDULE_CLEANUP_DELAY_HOURS — except a repeatForever
-// entry's occurrences, deliberately excluded from that job so they get this
-// job's much longer 2-month-ish window instead, see that job's own skip
-// comment), so in practice this job mostly catches direct customer bookings
-// and tournament blocksIce bookings, neither of which had ANY cleanup before
-// this — they accumulated forever.
+// tournament match's blocksIce reservation) — once it's DATA_RETENTION_DAYS
+// (defined above, now shared with cleanupFinishedRinkScheduleEntries' own
+// hard-delete delay too — see that job's own doc comment for why) past its
+// own end time. A rink-schedule-sourced booking is usually already deleted
+// by that other job's own sweep by the time this one would reach it, which
+// is fine — this job already tolerates a missing doc. In practice this job
+// mostly catches direct customer bookings and tournament blocksIce
+// bookings, neither of which had ANY cleanup before this — they
+// accumulated forever.
 // 60 days is deliberately generous: it's what gives
 // sendMonthlyRinkUtilizationReport below a safe margin to still find last
 // month's data even if that job runs a few days late, while still bounding
@@ -696,7 +774,6 @@ export const topUpForeverRinkScheduleEntries = onSchedule("every 24 hours", asyn
 // accepts for that field. Shared with cleanupOldFreeIceSlots below — both
 // collections get the same 60-day window for the same reason (a safe
 // margin for the monthly report).
-const DATA_RETENTION_DAYS = 60;
 
 export const cleanupOldBookings = onSchedule("every 24 hours", async () => {
   const db = getFirestore();
@@ -781,6 +858,54 @@ export const cleanupOldFreeIceSlots = onSchedule("every 24 hours", async () => {
   }
 
   logger.info("Old free ice slots cleanup finished", { deletedCount });
+});
+
+// Loyalty program, Fáza 1: a signup whose e-mail was never verified sits
+// in `pendingCustomerSignups` (see Customer/PendingCustomerSignup in
+// src/types/index.ts, AuthContext.tsx's customerSignup) rather than ever
+// becoming a real `customers` doc. Nothing deletes it on its own — the
+// lazy client-side finalize (next verified sign-in) has no urgency to
+// it — so, per explicit club confirmation, an abandoned one is
+// hard-deleted after PENDING_CUSTOMER_SIGNUP_RETENTION_DAYS (7): both the
+// pending Firestore doc AND its Firebase Auth account, same
+// deleteStaffAccount reasoning — an orphaned Auth account with no app
+// presence is still a real account someone could sign into. Deliberately
+// NOT deleted if the e-mail has since been verified but the client just
+// hasn't signed back in yet to run the finalize step — that's a real,
+// soon-to-be customer, not an abandoned signup, so it's simply left for
+// the next sign-in to finish.
+const PENDING_CUSTOMER_SIGNUP_RETENTION_DAYS = 7;
+
+export const cleanupUnverifiedCustomerSignups = onSchedule("every 24 hours", async () => {
+  const db = getFirestore();
+  const cutoffMillis = Date.now() - PENDING_CUSTOMER_SIGNUP_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+  const snap = await db
+    .collection("pendingCustomerSignups")
+    .where("createdAt", "<=", Timestamp.fromMillis(cutoffMillis))
+    .get();
+
+  let deletedCount = 0;
+  for (const docSnap of snap.docs) {
+    const uid = docSnap.id;
+    try {
+      const authUser = await getAuth().getUser(uid);
+      if (authUser.emailVerified) {
+        // Verified since the pending doc was written, just not yet
+        // finalized client-side — not abandoned, leave it for next sign-in.
+        continue;
+      }
+      await getAuth().deleteUser(uid);
+    } catch (err) {
+      // Auth user already gone some other way — nothing left to delete
+      // there, just clean up the stale pending doc below.
+      logger.warn("Auth user lookup/delete failed during pending signup cleanup", { uid, err: String(err) });
+    }
+    await docSnap.ref.delete();
+    deletedCount++;
+  }
+
+  logger.info("Unverified customer signup cleanup finished", { deletedCount });
 });
 
 // Monthly "how were our rinks used" Excel report, emailed to the club's own
@@ -966,55 +1091,52 @@ export const sendMonthlyRinkUtilizationReport = onSchedule("0 2 1 * *", async ()
 });
 
 // ---------------------------------------------------------------------
-// PROTOTYPE: turnstile entry demo (NOT part of the real ticketing/payment
-// product yet — see CLAUDE.md's "Subscription / paid add-on modules" and
-// the payment-scaffold notes elsewhere for why no real payment gateway is
-// wired in). This exists purely so an ESP32 + barcode-scanner-module +
-// servo bench rig can demonstrate the actual intended production shape
-// end-to-end to a prospective customer who already owns a turnstile
-// (their own unit scans a code itself and releases its own brake for one
-// manual turn — this function only ever answers "is this code good,
-// mark it used" over plain HTTP, exactly the question any real turnstile
-// controller would need to ask before releasing). A real ticket-purchase
-// flow would write these same two fields onto a real `Booking`-like doc
-// after a payment webhook confirms payment; for the demo, a small one-off
-// Admin-SDK script writes the ticket docs directly instead (see
-// scripts/create-turnstile-demo-tickets.mjs), with no payment step at all.
+// Stripe Connect: links a club's own Stripe account to this app so ticket
+// payments route directly to the club (Direct charges) — the platform's
+// own Stripe account never holds or touches that money. The club's
+// owner/superadmin starts this from AdminClubSettingsPanel.tsx ("Pripojiť
+// Stripe účet"), which sends them to Stripe's OAuth authorize page with
+// `state` set to the clubId; Stripe redirects back here with a one-time
+// `code` once the club approves. This is the one place that exchanges
+// that code for the club's real connected account id (acct_...) — it
+// has to happen server-side since the exchange needs the platform's
+// secret key, which a browser can never hold.
 //
-// Deliberately a plain onRequest (not onCall) — an onCall function
-// expects Firebase's own callable wire protocol (gRPC-over-HTTP with a
-// specific body/auth-token shape), which an ESP32 Arduino HTTPClient
-// can't easily speak; a plain GET with a query param is the simplest
-// thing a microcontroller can do.
-export const validateTurnstileDemoTicket = onRequest(async (req, res) => {
-  const code = typeof req.query.code === "string" ? req.query.code : (req.body?.code as string | undefined);
-  if (!code) {
-    res.status(400).json({ valid: false, reason: "missing_code" });
-    return;
-  }
+// Renders a tiny static HTML page instead of redirecting back into the
+// app, specifically because this function doesn't know each customer's
+// own frontend domain (every deployment is a separate Vercel project —
+// see CLAUDE.md's multi-tenant section) — a plain "you can close this
+// tab" message sidesteps needing that mapping at all.
+export const stripeConnectCallback = onRequest({ secrets: [stripeSecretKey] }, async (req, res) => {
+  const code = typeof req.query.code === "string" ? req.query.code : undefined;
+  const clubId = typeof req.query.state === "string" ? req.query.state : undefined;
 
-  const db = getFirestore();
-  const snap = await db.collection("turnstileDemoTickets").where("code", "==", code).limit(1).get();
-  if (snap.empty) {
-    res.status(200).json({ valid: false, reason: "not_found" });
+  if (!code || !clubId) {
+    res.status(400).send(renderStripeConnectResult(false, "Chýba parameter code alebo state v URL."));
     return;
   }
-  const ticketRef = snap.docs[0].ref;
 
   try {
-    const result = await db.runTransaction(async (tx) => {
-      const fresh = await tx.get(ticketRef);
-      const data = fresh.data() as { used?: boolean; usedAt?: Timestamp } | undefined;
-      if (data?.used) {
-        return { valid: false, reason: "already_used", usedAt: data.usedAt?.toDate().toISOString() };
-      }
-      tx.update(ticketRef, { used: true, usedAt: Timestamp.now() });
-      return { valid: true };
-    });
-    logger.info("Turnstile demo ticket scan", { code, result });
-    res.status(200).json(result);
+    const stripe = new Stripe(stripeSecretKey.value());
+    const tokenResponse = await stripe.oauth.token({ grant_type: "authorization_code", code });
+    const stripeAccountId = tokenResponse.stripe_user_id;
+    if (!stripeAccountId) throw new Error("Stripe OAuth response had no stripe_user_id");
+
+    await getFirestore().doc(`clubs/${clubId}`).update({ stripeAccountId });
+    logger.info("Stripe Connect account linked", { clubId, stripeAccountId });
+    res.status(200).send(renderStripeConnectResult(true));
   } catch (err) {
-    logger.error("Turnstile demo ticket validation failed", err);
-    res.status(500).json({ valid: false, reason: "server_error" });
+    logger.error("Stripe Connect OAuth callback failed", { clubId, err });
+    res.status(200).send(renderStripeConnectResult(false, "Prepojenie so Stripe zlyhalo. Skúste to prosím znova."));
   }
 });
+
+function renderStripeConnectResult(success: boolean, message?: string): string {
+  const title = success ? "Stripe účet pripojený" : "Chyba pri pripájaní";
+  const body = success
+    ? "Stripe účet bol úspešne prepojený s vaším klubom. Toto okno môžete zatvoriť a vrátiť sa do appky."
+    : (message ?? "Niečo sa pokazilo.");
+  return `<!doctype html><html lang="sk"><head><meta charset="utf-8"><title>${title}</title></head>` +
+    `<body style="font-family:sans-serif;text-align:center;padding:48px 24px;">` +
+    `<h1>${title}</h1><p>${body}</p></body></html>`;
+}

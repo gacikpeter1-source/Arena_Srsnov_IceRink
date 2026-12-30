@@ -19,6 +19,7 @@ import {
   TrainingBundleRegistration,
   TrainingFrequency,
   TrainingRegistration,
+  RegistrationTicket,
   TrainingSeries,
   TrainingSession,
   TrainingWalkIn
@@ -82,6 +83,10 @@ export interface CreateStandaloneSessionInput {
   cancellationCutoffHours: number
   // See TrainingSession.price — unset/0 = free.
   price?: number
+  // See TrainingSession.childPrice — unset = child pays the adult price.
+  childPrice?: number
+  // See TrainingSession.discountPercent — unset/0 = no discount.
+  discountPercent?: number
 }
 
 export async function createStandaloneSession(input: CreateStandaloneSessionInput): Promise<string> {
@@ -96,6 +101,8 @@ export async function createStandaloneSession(input: CreateStandaloneSessionInpu
     confirmedCount: 0,
     cancellationCutoffHours: input.cancellationCutoffHours,
     ...(input.price ? { price: input.price } : {}),
+    ...(input.childPrice ? { childPrice: input.childPrice } : {}),
+    ...(input.discountPercent ? { discountPercent: input.discountPercent } : {}),
     status: input.trainerId ? 'active' : 'unassigned',
     createdAt: serverTimestamp()
   })
@@ -116,6 +123,10 @@ export interface CreateTrainingSeriesInput {
   // See TrainingSession.price — copied onto every occurrence, same as
   // capacity/cancellationCutoffHours already are.
   price?: number
+  // See TrainingSession.childPrice — same "copied onto every occurrence" treatment.
+  childPrice?: number
+  // See TrainingSession.discountPercent — same "copied onto every occurrence" treatment.
+  discountPercent?: number
 }
 
 /**
@@ -164,6 +175,8 @@ export async function createTrainingSeries(
         confirmedCount: 0,
         cancellationCutoffHours: input.cancellationCutoffHours,
         ...(input.price ? { price: input.price } : {}),
+        ...(input.childPrice ? { childPrice: input.childPrice } : {}),
+        ...(input.discountPercent ? { discountPercent: input.discountPercent } : {}),
         seriesId: seriesRef.id,
         status: 'active',
         createdAt: serverTimestamp()
@@ -191,6 +204,10 @@ export interface CreateTrainingBundleInput {
   // See TrainingBundle.price — lives on the bundle doc alone (like
   // capacity/confirmedCount), not per contained session.
   price?: number
+  // See TrainingBundle.childPrice — same "lives on the bundle doc alone" treatment.
+  childPrice?: number
+  // See TrainingBundle.discountPercent — same "lives on the bundle doc alone" treatment.
+  discountPercent?: number
 }
 
 /**
@@ -217,6 +234,8 @@ export async function createTrainingBundle(input: CreateTrainingBundleInput): Pr
     confirmedCount: 0,
     cancellationCutoffHours: input.cancellationCutoffHours,
     ...(input.price ? { price: input.price } : {}),
+    ...(input.childPrice ? { childPrice: input.childPrice } : {}),
+    ...(input.discountPercent ? { discountPercent: input.discountPercent } : {}),
     createdAt: serverTimestamp()
   })
 
@@ -357,6 +376,19 @@ export async function fetchTrainingSeriesByIds(
 
 export const TRAINING_PENDING_CONFIRMATION_MINUTES = 5
 
+// A payment-gated registration needs a LONGER hold than the plain 5-minute
+// anti-typo window above — Stripe Checkout Sessions can't be made to
+// expire sooner than 30 minutes from the API's own side, so a registration
+// whose spot is only held for 5 minutes could get reclaimed by someone
+// else while the customer is still sitting on the Checkout page, and the
+// webhook would then be confirming a payment for a slot that's no longer
+// actually theirs. 35 minutes comfortably outlives Stripe's own 30-minute
+// floor (functions/src/payments.ts sets the Checkout Session's own
+// `expires_at` from this same value — the two must stay in sync, same
+// "duplicated across the functions/ project boundary" pattern this
+// codebase already uses for e.g. zonedTimeToUtc, see CLAUDE.md).
+export const PAYMENT_PENDING_HOLD_MINUTES = 35
+
 /**
  * Per-session variant of isPastCancellationCutoff (lib/bookings.ts) — each
  * trainer sets their own cancellationCutoffHours rather than sharing one
@@ -437,12 +469,25 @@ export interface RegisterForSessionInput {
   // How many people this one registration/QR covers — see
   // TrainingRegistration.attendeeCount. Defaults to 1.
   attendeeCount?: number
+  // The adult/child breakdown behind attendeeCount — see
+  // TrainingRegistration.adultCount/childCount. Only meaningful (and only
+  // ever collected by the registration form) when the session has a
+  // price; adultCount + childCount should equal attendeeCount whenever
+  // both are passed.
+  adultCount?: number
+  childCount?: number
   // Whether the club currently charges for trainings — see
   // TrainingRegistration.payment. Only when true AND the session has a
   // price is a payment actually attached; the caller passes
   // club.paymentsEnabled through rather than this function re-fetching the
   // club doc for a value that can't change mid-transaction anyway.
   paymentsEnabled?: boolean
+  // Overrides TRAINING_PENDING_CONFIRMATION_MINUTES for this one
+  // registration's hold — the caller passes PAYMENT_PENDING_HOLD_MINUTES
+  // when a payment is about to be collected (see that constant's own
+  // comment for why the plain 5-minute default isn't long enough once
+  // Stripe Checkout is involved).
+  pendingHoldMinutes?: number
 }
 
 export interface RegisteredForSession {
@@ -451,6 +496,50 @@ export interface RegisteredForSession {
   cancellationToken: string
   status: 'pending' | 'confirmed' | 'waitlist'
   waitlistPosition?: number
+  tickets: RegistrationTicket[]
+}
+
+/** Rounds to the nearest cent — avoids floating-point drift (e.g. 0.1 + 0.2) accumulating across adult/child line items. */
+function roundMoney(amount: number): number {
+  return Math.round(amount * 100) / 100
+}
+
+/**
+ * The actual charged total for a registration — per-adult price times
+ * adultCount, plus per-child price (falling back to the adult price when
+ * no separate childPrice was set) times childCount, with an optional
+ * promotional discountPercent applied to both. Falls back to the original
+ * flat `price * attendeeCount` when no adult/child split was collected at
+ * all (a free event never asks for one, and a registration made before
+ * this feature existed never has adultCount/childCount set either).
+ */
+function computeTieredAmount(params: {
+  price: number
+  childPrice?: number
+  discountPercent?: number
+  attendeeCount: number
+  adultCount?: number
+  childCount?: number
+}): number {
+  const discountFactor = 1 - Math.min(100, Math.max(0, params.discountPercent ?? 0)) / 100
+  const hasSplit = params.adultCount != null && params.childCount != null
+  const adultCount = hasSplit ? (params.adultCount as number) : params.attendeeCount
+  const childCount = hasSplit ? (params.childCount as number) : 0
+  const childUnit = params.childPrice ?? params.price
+  return roundMoney((adultCount * params.price + childCount * childUnit) * discountFactor)
+}
+
+/**
+ * One RegistrationTicket per attendeeCount, each scannable/checkable-in on
+ * its own — see RegistrationTicket's own doc comment. `id` is just a
+ * stringified index (0, 1, 2, ...), unique within this one registration.
+ */
+function buildTickets(attendeeCount: number, adultCount?: number, childCount?: number): RegistrationTicket[] {
+  const hasSplit = adultCount != null && childCount != null
+  const labels: RegistrationTicket['label'][] = hasSplit
+    ? [...Array(adultCount as number).fill('adult' as const), ...Array(childCount as number).fill('child' as const)]
+    : Array(attendeeCount).fill('person' as const)
+  return labels.map((label, index) => ({ id: String(index), label }))
 }
 
 export async function registerForSession(input: RegisterForSessionInput): Promise<RegisteredForSession> {
@@ -468,6 +557,7 @@ export async function registerForSession(input: RegisterForSessionInput): Promis
   const cancellationToken = generateToken()
   const tokenExpiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
   const regRef = doc(collection(db, 'trainingRegistrations'))
+  const tickets = buildTickets(attendeeCount, input.adultCount, input.childCount)
 
   return runTransaction(db, async (tx) => {
     const sessionSnap = await tx.get(sessionRef)
@@ -493,8 +583,25 @@ export async function registerForSession(input: RegisterForSessionInput): Promis
       startAtUtc: zonedTimeToUtc(session.date, session.startTime, input.timezone),
       ...(input.language ? { language: input.language } : {}),
       attendeeCount,
+      tickets,
+      ...(input.adultCount != null ? { adultCount: input.adultCount } : {}),
+      ...(input.childCount != null ? { childCount: input.childCount } : {}),
       ...(input.paymentsEnabled && session.price
-        ? { payment: { required: true, amount: session.price * attendeeCount, currency: 'EUR', status: 'unpaid' as const } }
+        ? {
+            payment: {
+              required: true,
+              amount: computeTieredAmount({
+                price: session.price,
+                childPrice: session.childPrice,
+                discountPercent: session.discountPercent,
+                attendeeCount,
+                adultCount: input.adultCount,
+                childCount: input.childCount
+              }),
+              currency: 'EUR',
+              status: 'unpaid' as const
+            }
+          }
         : {}),
       createdAt: serverTimestamp()
     }
@@ -503,15 +610,15 @@ export async function registerForSession(input: RegisterForSessionInput): Promis
       tx.update(sessionRef, { confirmedCount: session.confirmedCount + attendeeCount })
       if (input.instantConfirm) {
         tx.set(regRef, { ...base, status: 'confirmed' })
-        return { id: regRef.id, confirmationCode, cancellationToken, status: 'confirmed' as const }
+        return { id: regRef.id, confirmationCode, cancellationToken, status: 'confirmed' as const, tickets }
       }
-      const pendingExpiresAt = new Date(Date.now() + TRAINING_PENDING_CONFIRMATION_MINUTES * 60 * 1000)
+      const pendingExpiresAt = new Date(Date.now() + (input.pendingHoldMinutes ?? TRAINING_PENDING_CONFIRMATION_MINUTES) * 60 * 1000)
       tx.set(regRef, { ...base, status: 'pending', pendingExpiresAt })
-      return { id: regRef.id, confirmationCode, cancellationToken, status: 'pending' as const }
+      return { id: regRef.id, confirmationCode, cancellationToken, status: 'pending' as const, tickets }
     }
 
     tx.set(regRef, { ...base, status: 'waitlist', waitlistPosition: waitlistPositionGuess })
-    return { id: regRef.id, confirmationCode, cancellationToken, status: 'waitlist' as const, waitlistPosition: waitlistPositionGuess }
+    return { id: regRef.id, confirmationCode, cancellationToken, status: 'waitlist' as const, waitlistPosition: waitlistPositionGuess, tickets }
   })
 }
 
@@ -703,8 +810,13 @@ export interface RegisterForBundleInput {
   language?: SupportedLanguage
   // See RegisterForSessionInput.attendeeCount.
   attendeeCount?: number
+  // See RegisterForSessionInput.adultCount/childCount.
+  adultCount?: number
+  childCount?: number
   // See RegisterForSessionInput.paymentsEnabled.
   paymentsEnabled?: boolean
+  // See RegisterForSessionInput.pendingHoldMinutes.
+  pendingHoldMinutes?: number
 }
 
 export interface RegisteredForBundle {
@@ -713,6 +825,7 @@ export interface RegisteredForBundle {
   cancellationToken: string
   status: 'pending' | 'confirmed' | 'waitlist'
   waitlistPosition?: number
+  tickets: RegistrationTicket[]
 }
 
 export async function registerForBundle(input: RegisterForBundleInput): Promise<RegisteredForBundle> {
@@ -730,6 +843,7 @@ export async function registerForBundle(input: RegisterForBundleInput): Promise<
   const cancellationToken = generateToken()
   const tokenExpiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000)
   const regRef = doc(collection(db, 'trainingBundleRegistrations'))
+  const tickets = buildTickets(attendeeCount, input.adultCount, input.childCount)
 
   return runTransaction(db, async (tx) => {
     const bundleSnap = await tx.get(bundleRef)
@@ -749,8 +863,25 @@ export async function registerForBundle(input: RegisterForBundleInput): Promise<
       tokenExpiresAt,
       ...(input.language ? { language: input.language } : {}),
       attendeeCount,
+      tickets,
+      ...(input.adultCount != null ? { adultCount: input.adultCount } : {}),
+      ...(input.childCount != null ? { childCount: input.childCount } : {}),
       ...(input.paymentsEnabled && bundle.price
-        ? { payment: { required: true, amount: bundle.price * attendeeCount, currency: 'EUR', status: 'unpaid' as const } }
+        ? {
+            payment: {
+              required: true,
+              amount: computeTieredAmount({
+                price: bundle.price,
+                childPrice: bundle.childPrice,
+                discountPercent: bundle.discountPercent,
+                attendeeCount,
+                adultCount: input.adultCount,
+                childCount: input.childCount
+              }),
+              currency: 'EUR',
+              status: 'unpaid' as const
+            }
+          }
         : {}),
       createdAt: serverTimestamp()
     }
@@ -759,15 +890,15 @@ export async function registerForBundle(input: RegisterForBundleInput): Promise<
       tx.update(bundleRef, { confirmedCount: bundle.confirmedCount + attendeeCount })
       if (input.instantConfirm) {
         tx.set(regRef, { ...base, status: 'confirmed' })
-        return { id: regRef.id, confirmationCode, cancellationToken, status: 'confirmed' as const }
+        return { id: regRef.id, confirmationCode, cancellationToken, status: 'confirmed' as const, tickets }
       }
-      const pendingExpiresAt = new Date(Date.now() + TRAINING_PENDING_CONFIRMATION_MINUTES * 60 * 1000)
+      const pendingExpiresAt = new Date(Date.now() + (input.pendingHoldMinutes ?? TRAINING_PENDING_CONFIRMATION_MINUTES) * 60 * 1000)
       tx.set(regRef, { ...base, status: 'pending', pendingExpiresAt })
-      return { id: regRef.id, confirmationCode, cancellationToken, status: 'pending' as const }
+      return { id: regRef.id, confirmationCode, cancellationToken, status: 'pending' as const, tickets }
     }
 
     tx.set(regRef, { ...base, status: 'waitlist', waitlistPosition: waitlistPositionGuess })
-    return { id: regRef.id, confirmationCode, cancellationToken, status: 'waitlist' as const, waitlistPosition: waitlistPositionGuess }
+    return { id: regRef.id, confirmationCode, cancellationToken, status: 'waitlist' as const, waitlistPosition: waitlistPositionGuess, tickets }
   })
 }
 
@@ -905,6 +1036,39 @@ export async function markSessionAttendance(registrationId: string, checkedIn: b
   })
 }
 
+/**
+ * Checks in a single person's own ticket on a session registration — see
+ * TrainingRegistration.ticketCheckIns. Deliberately a second, separate write
+ * from markSessionAttendance above (not combined into one update call), so
+ * the existing attendance-only firestore.rules branch stays untouched and
+ * only a new, additive ticketCheckIns-only rule is needed. On a genuine
+ * first check-in for this registration (nothing in ticketCheckIns yet) this
+ * also flips the whole-registration `attendance.checkedIn` to true, so the
+ * pre-existing roster/report views ("did this family show up") keep
+ * reflecting reality without having to read the new field at all.
+ */
+export async function markSessionTicketCheckIn(
+  registrationId: string,
+  ticketId: string,
+  checkedIn: boolean,
+  checkedInBy: string
+): Promise<void> {
+  const regRef = doc(db, 'trainingRegistrations', registrationId)
+  const snap = await getDoc(regRef)
+  if (!snap.exists()) throw new Error('Registration not found')
+  const registration = snap.data() as TrainingRegistration
+  const existing = registration.ticketCheckIns ?? {}
+  await updateDoc(regRef, {
+    ticketCheckIns: {
+      ...existing,
+      [ticketId]: checkedIn ? { checkedIn: true, checkedInAt: serverTimestamp(), checkedInBy } : { checkedIn: false }
+    }
+  })
+  if (checkedIn && !registration.attendance?.checkedIn) {
+    await markSessionAttendance(registrationId, true, checkedInBy)
+  }
+}
+
 /** Marks attendance for one real session within a bundle registration's attendanceBySession map. */
 export async function markBundleSessionAttendance(
   registrationId: string,
@@ -922,6 +1086,34 @@ export async function markBundleSessionAttendance(
       [sessionId]: checkedIn ? { checkedIn: true, checkedInAt: serverTimestamp(), checkedInBy } : { checkedIn: false }
     }
   })
+}
+
+/** Bundle counterpart of markSessionTicketCheckIn — per-ticket, scoped to one real session within the bundle. */
+export async function markBundleTicketCheckIn(
+  registrationId: string,
+  sessionId: string,
+  ticketId: string,
+  checkedIn: boolean,
+  checkedInBy: string
+): Promise<void> {
+  const regRef = doc(db, 'trainingBundleRegistrations', registrationId)
+  const snap = await getDoc(regRef)
+  if (!snap.exists()) throw new Error('Registration not found')
+  const registration = snap.data() as TrainingBundleRegistration
+  const existingBySession = registration.ticketCheckInsBySession ?? {}
+  const existingForSession = existingBySession[sessionId] ?? {}
+  await updateDoc(regRef, {
+    ticketCheckInsBySession: {
+      ...existingBySession,
+      [sessionId]: {
+        ...existingForSession,
+        [ticketId]: checkedIn ? { checkedIn: true, checkedInAt: serverTimestamp(), checkedInBy } : { checkedIn: false }
+      }
+    }
+  })
+  if (checkedIn && !registration.attendanceBySession?.[sessionId]?.checkedIn) {
+    await markBundleSessionAttendance(registrationId, sessionId, true, checkedInBy)
+  }
 }
 
 export interface AddWalkInInput {
